@@ -1,10 +1,9 @@
 import "./env"; // must stay first: services read process.env when they load
 import http from "http";
 import { route } from "./api/router";
-import { lanUrls, publicUrl } from "./api/util";
+import { guestBaseUrl } from "./api/util";
 import { startAutoAdvance } from "./services/orchestrator";
 import { isClaudeConfigured } from "./services/claude";
-import { isWhatsAppConfigured } from "./services/whatsapp";
 import { isTwilioConfigured } from "./services/twilio";
 
 const PORT = parseInt(process.env.PORT ?? "3000", 10);
@@ -20,19 +19,17 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  const mode = (on: boolean, label: string) => `${on ? "✔" : "⚠"} ${label}${on ? "" : " (mock: logged only)"}`;
+  const mode = (on: boolean, label: string) => `${on ? "✔" : "·"} ${label}${on ? "" : " off (optional)"}`;
   console.log(`
   MYSTERY NIGHT OS
 
   Host dashboard   http://localhost:${PORT}/host
   TV screen        http://localhost:${PORT}/screen
-${lanUrls(PORT).map((u) => `  On your Wi-Fi    ${u}`).join("\n")}
-${publicUrl() ? `  Public address   ${publicUrl()}` : "  Public address   not set (PUBLIC_URL) — WhatsApp replies can't arrive"}
+  Guests join at   ${guestBaseUrl(PORT) ?? "(not on a network — connect to Wi-Fi)"}/join
 
   ${mode(isClaudeConfigured(), "Claude")}
-  ${mode(isWhatsAppConfigured(), "WhatsApp")}
   ${mode(isTwilioConfigured(), "Voice calls")}
-  ${process.env.HOST_PIN ? "✔ Host PIN set" : "⚠ No HOST_PIN — anyone who can reach this server can control the night"}
+  ${process.env.HOST_PIN ? "✔ Host PIN set" : "· No HOST_PIN (fine on a home network)"}
 `);
 });
 

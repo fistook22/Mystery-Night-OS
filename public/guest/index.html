@@ -33,7 +33,7 @@
     h1 { font-family: var(--display); font-size: 30px; line-height: 1.2; }
     .who { color: var(--dim); }
     .who b { color: var(--gold); font-weight: 600; }
-    .join { display: block; text-align: center; background: #1f3a2e; color: #e6fff3; border: 1px solid var(--green); padding: 14px; border-radius: 10px; text-decoration: none; font-weight: 600; }
+    .join { display: block; width: 100%; text-align: center; background: #1f3a2e; color: #e6fff3; border: 1px solid var(--green); padding: 14px; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; }
     .live { font-size: 13px; color: var(--dim); display: flex; align-items: center; gap: 8px; }
     .live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
     .live.on .dot { background: var(--green); box-shadow: 0 0 6px var(--green); }
@@ -54,7 +54,7 @@
   <div class="stamp">סודי ביותר</div>
   <h1 id="title">טוען…</h1>
   <p class="who" id="who"></p>
-  <a class="join" id="join" hidden target="_blank" rel="noopener">📲 התחברו לוואטסאפ של המשחק</a>
+  <button class="join" id="alerts" type="button">🔔 הפעילו התראות והשאירו את המסך דלוק</button>
   <div class="live" id="live"><span class="dot"></span><span id="live-text">מתחבר…</span></div>
   <div class="inbox" id="inbox"></div>
   <p class="error" id="error" hidden></p>
@@ -83,8 +83,59 @@ function addMessage(m, isNew) {
   body.textContent = m.text.replace(/\*([^*\n]+)\*/g, '$1').replace(/_([^_\n]+)_/g, '$1');
   el.append(meta, body);
   $('inbox').appendChild(el);
-  if (isNew && navigator.vibrate) navigator.vibrate(200);
+  if (isNew) alertNewMessage();
 }
+
+// ── Alerts: sound, vibration, title flash, and keeping the screen awake ──
+let audioCtx = null;
+let wakeLock = null;
+let titleTimer = null;
+const baseTitle = document.title;
+
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+}
+
+$('alerts').addEventListener('click', () => {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch {}
+  keepAwake();
+  chime();
+  $('alerts').textContent = '✓ התראות פועלות';
+  $('alerts').disabled = true;
+});
+
+function chime() {
+  if (!audioCtx) return;
+  [880, 1320].forEach((freq, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const t = audioCtx.currentTime + i * 0.18;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.2, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.4);
+  });
+}
+
+function alertNewMessage() {
+  chime();
+  try { navigator.vibrate?.([200, 100, 200]); } catch {}
+  clearInterval(titleTimer);
+  let on = false;
+  titleTimer = setInterval(() => { document.title = (on = !on) ? '🔔 הודעה חדשה' : baseTitle; }, 800);
+  window.scrollTo({ top: $('inbox').offsetTop - 20, behavior: 'smooth' });
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  clearInterval(titleTimer);
+  document.title = baseTitle;
+  if (wakeLock) keepAwake();
+  // A locked phone drops the connection; fetch whatever arrived meanwhile
+  load();
+});
 
 let connected = false;
 let dropped = false;
@@ -97,9 +148,9 @@ async function load() {
     $('title').textContent = data.scenarioTitle;
     $('who').innerHTML = '';
     $('who').append(`${data.guestName}, את/ה משחק/ת את `, Object.assign(document.createElement('b'), { textContent: data.characterName }), ` — ${data.characterRole}.`);
-    if (data.joinLink) { $('join').href = data.joinLink; $('join').hidden = false; }
+    try { localStorage.setItem('mno-token', token); } catch {}
     count = 0;
-    $('inbox').innerHTML = '<div class="empty">עוד אין הודעות. כשהמארח ישלח את קובץ הדמות או הודעה פרטית, היא תופיע כאן מיד.</div>';
+    $('inbox').innerHTML = '<div class="empty">עוד אין הודעות. כשתגיע הודעה פרטית היא תופיע כאן מיד, עם צליל ורטט אם הפעלתם התראות.</div>';
     data.inbox.forEach(m => addMessage(m, false));
     if (!connected) connect();
   } catch (e) {

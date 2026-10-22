@@ -5,7 +5,7 @@ export class HttpError extends Error {
 }
 
 /**
- * fetch with a timeout that throws on non-2xx, so a failed WhatsApp or Twilio
+ * fetch with a timeout that throws on non-2xx, so a failed Twilio
  * call surfaces as an error instead of being silently logged as a success.
  */
 export async function request(

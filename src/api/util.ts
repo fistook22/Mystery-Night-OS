@@ -39,21 +39,27 @@ export async function readJson<T = any>(req: IncomingMessage): Promise<T> {
   }
 }
 
-/** Host routes require HOST_PIN when it is set (always set it before exposing the server). */
+/** Host routes require HOST_PIN when it is set. */
 export function isHost(req: IncomingMessage, url: URL): boolean {
   const pin = process.env.HOST_PIN;
   if (!pin) return true;
   return req.headers["x-host-pin"] === pin || url.searchParams.get("pin") === pin;
 }
 
-/** Addresses guests on the same Wi-Fi can open, e.g. http://192.168.1.20:3000 */
+/** Addresses phones on the same Wi-Fi can open, e.g. http://192.168.1.20:3000 */
 export function lanUrls(port: number): string[] {
   return Object.values(os.networkInterfaces())
     .flat()
     .filter((n): n is os.NetworkInterfaceInfo => !!n && n.family === "IPv4" && !n.internal)
+    // Home Wi-Fi addresses first; Docker and VPN adapters last
+    .sort((a, b) => Number(!a.address.startsWith("192.168.")) - Number(!b.address.startsWith("192.168.")))
     .map((n) => `http://${n.address}:${port}`);
 }
 
-export function publicUrl(): string | undefined {
-  return process.env.PUBLIC_URL?.replace(/\/+$/, "") || undefined;
+/**
+ * The address guests' phones use: PUBLIC_URL if set (a tunnel or hosted
+ * server), otherwise this laptop's address on the home Wi-Fi.
+ */
+export function guestBaseUrl(port: number): string | undefined {
+  return process.env.PUBLIC_URL?.replace(/\/+$/, "") || lanUrls(port)[0];
 }

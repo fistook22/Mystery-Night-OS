@@ -71,6 +71,19 @@
       background: var(--accent);
       margin: 0 auto;
     }
+    .join-box {
+      display: flex;
+      align-items: center;
+      gap: 36px;
+      margin-top: 12px;
+      background: var(--surface);
+      border: 1px solid #2a2a40;
+      border-radius: 14px;
+      padding: 24px 32px;
+    }
+    .join-box img { width: clamp(180px, 22vw, 300px); height: auto; background: #fff; border-radius: 8px; padding: 8px; }
+    .join-text { display: flex; flex-direction: column; gap: 12px; font-size: clamp(18px, 2.2vw, 30px); line-height: 1.4; max-width: 520px; }
+    .join-text .join-url { font-family: var(--font-mono); font-size: clamp(13px, 1.3vw, 18px); color: var(--text-dim); direction: ltr; text-align: right; }
     .idle-waiting {
       font-size: 12px;
       letter-spacing: 3px;
@@ -825,7 +838,15 @@
     <span>טריללר פשע חי</span>
   </div>
   <div class="idle-line"></div>
-  <div class="idle-waiting">ממתין למארח להתחיל</div>
+  <div class="join-box" id="join-box" hidden>
+    <img id="join-qr" alt="קוד QR להצטרפות" />
+    <div class="join-text">
+      <div><b>סרקו עם המצלמה</b> והקלידו את הקוד הסודי בן 4 הספרות מההזמנה.</div>
+      <div>שם יגיעו אליכם ההודעות הפרטיות במהלך הערב.</div>
+      <div class="join-url" id="join-url"></div>
+    </div>
+  </div>
+  <div class="idle-waiting" id="idle-waiting">ממתין למארח להתחיל</div>
 </div>
 
 <!-- ── Standard Event (news / announcement / audio / video) ── -->
@@ -995,6 +1016,7 @@ const TYPE_MAP = {
   social:       { screen: 'social' },
   newspaper:    { screen: 'newspaper' },
   reveal:       { screen: 'reveal' },
+  join:         { screen: 'idle' },
 };
 
 const ALL_SCREENS = ['idle', 'event', 'cctv', 'evidence', 'missing', 'social', 'newspaper', 'reveal', 'ended'];
@@ -1027,7 +1049,7 @@ function handleMessage(msg) {
     case 'state':
       showPaused(payload?.status === 'paused');
       // No session yet, or still setting up: show the waiting screen
-      if (!payload || payload.status === 'setup') showIdle();
+      if (!payload || payload.status === 'setup') showIdle(!!payload);
       // Keep the reveal on screen when the night ends
       if (payload?.status === 'ended' && lastEventType !== 'reveal') showEnded();
       break;
@@ -1038,6 +1060,9 @@ function handleMessage(msg) {
     case 'call':
       showCallBanner(payload.callerName, payload.guestName);
       break;
+    case 'nudge':
+      showNudge(payload.guestName);
+      break;
   }
 }
 
@@ -1047,6 +1072,7 @@ function showEvent(evt) {
   lastEventKey = key;
   lastEventType = evt.type;
   if (evt.type === 'reveal') { showReveal(evt); return; }
+  if (evt.type === 'join') { showIdle(true); return; }
   transition(() => {
     const meta = TYPE_MAP[evt.type] ?? TYPE_MAP.announcement;
     const screenName = meta.screen;
@@ -1117,10 +1143,34 @@ function showEvent(evt) {
   });
 }
 
-function showIdle() {
-  lastEventKey = '';
-  lastEventType = '';
+// The waiting screen; with a night set up it shows the QR code guests scan to join
+async function showIdle(withJoin) {
+  if (!withJoin) { lastEventKey = ''; lastEventType = ''; }
+  if (withJoin) {
+    try {
+      const config = await fetch('/api/config').then(r => r.json());
+      document.getElementById('join-url').textContent = `${config.guestBaseUrl}/join`;
+    } catch {}
+    document.getElementById('join-qr').src = `/api/join-qr.svg?t=${Date.now()}`;
+  }
+  document.getElementById('join-box').hidden = !withJoin;
+  document.getElementById('idle-waiting').textContent = withJoin ? 'הערב מתחיל בקרוב' : 'ממתין למארח להתחיל';
   if (currentScreen !== 'idle') transition(() => showScreen('idle'));
+}
+
+// "Dana, check your phone": names that arrive together share one banner
+let nudgeNames = [];
+let nudgeTimer = null;
+function showNudge(name) {
+  if (!nudgeNames.includes(name)) nudgeNames.push(name);
+  const banner = document.getElementById('call-banner');
+  document.querySelector('#call-banner .call-icon').textContent = '📱';
+  document.getElementById('call-caller').textContent = 'הודעה סודית';
+  document.getElementById('call-recipient').textContent = `${nudgeNames.join(', ')} — בדקו את הטלפון`;
+  banner.classList.add('visible');
+  beep(660, 0.25);
+  clearTimeout(nudgeTimer);
+  nudgeTimer = setTimeout(() => { banner.classList.remove('visible'); nudgeNames = []; }, 12000);
 }
 
 // Drumroll: teaser, 3-2-1 countdown, then the name lands and the explanation fades in
@@ -1206,6 +1256,7 @@ function showEnded() {
 
 function showCallBanner(callerName, recipientName) {
   const banner = document.getElementById('call-banner');
+  document.querySelector('#call-banner .call-icon').textContent = '📞';
   document.getElementById('call-caller').textContent    = callerName || 'מספר לא מזוהה';
   document.getElementById('call-recipient').textContent = `${recipientName} — הטלפון שלך מצלצל`;
   banner.classList.add('visible');

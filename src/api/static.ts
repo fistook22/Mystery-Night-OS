@@ -24,6 +24,7 @@ const PAGES: Record<string, string> = {
   "/host": "/host/index.html",
   "/screen": "/screen/index.html",
   "/demo": "/demo.html",
+  "/join": "/join/index.html",
 };
 
 export function serveStatic(res: ServerResponse, pathname: string): void {

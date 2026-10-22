@@ -1,8 +1,8 @@
 import type { Scenario, ScreenEvent, TimelineEvent } from "../types";
 import { stateManager } from "./state";
 import { isRevealEvent, loadScenario } from "./scenario";
-import { buzzText, revealText } from "./whatsapp";
-import { initiateCall } from "./twilio";
+import { buzzText, revealText } from "./texts";
+import { initiateCall, isTwilioConfigured } from "./twilio";
 import { fallbackWildcard, generateWildcards } from "./claude";
 import { deliver } from "./messaging";
 
@@ -52,7 +52,7 @@ async function fireEvent(scenario: Scenario, event: TimelineEvent): Promise<void
     stateManager.setScreen(screen);
     stateManager.emit("host", "event_fired", { eventId: event.id, label: event.label, screenEvent: screen });
     const text = revealText(scenario, screen.suspect!);
-    await Promise.all(state.guests.map((g) => deliver(g, "reveal", text)));
+    for (const g of state.guests) deliver(g, "reveal", text);
     stateManager.markEventCompleted(event.id);
     stateManager.setStatus("ended");
     return;
@@ -63,35 +63,41 @@ async function fireEvent(scenario: Scenario, event: TimelineEvent): Promise<void
     stateManager.emit("host", "event_fired", { eventId: event.id, label: event.label, screenEvent: event.screenEvent });
   }
 
-  const buzzes = (event.buzzEvents ?? []).map(async (buzz) => {
+  for (const buzz of event.buzzEvents ?? []) {
     const guest = state.guests.find((g) => g.characterId === buzz.characterId);
     if (!guest) {
       stateManager.log({ level: "warn", kind: "buzz", title: `No guest plays ${buzz.characterId}`, detail: "Private message skipped" });
-      return;
+      continue;
     }
-    const ok = await deliver(guest, "buzz", buzzText(buzz.message));
-    if (ok) stateManager.log({ level: "info", kind: "buzz", title: `Private message → ${guest.guestName}`, detail: buzz.message.slice(0, 80) });
-  });
+    const text = buzzText(buzz.message);
+    deliver(guest, "buzz", text);
+    stateManager.log({ level: "info", kind: "buzz", title: `Private message → ${guest.guestName}`, detail: buzz.message, token: guest.token, text });
+  }
 
   const call = (async () => {
     if (!event.callEvent) return;
-    const guest = state.guests.find((g) => g.characterId === event.callEvent!.characterId);
+    const { callerName, script, characterId } = event.callEvent;
+    const guest = state.guests.find((g) => g.characterId === characterId);
     if (!guest) {
-      stateManager.log({ level: "warn", kind: "call", title: `No guest plays ${event.callEvent.characterId}`, detail: "Call skipped" });
+      stateManager.log({ level: "warn", kind: "call", title: `No guest plays ${characterId}`, detail: "Call skipped" });
       return;
     }
-    stateManager.emit("screen", "call", { callerName: event.callEvent.callerName, guestName: guest.guestName });
+    const asMessage = (reason: string) => {
+      const text = buzzText(`📞 ${callerName}:\n${script}`);
+      deliver(guest, "buzz", text);
+      stateManager.log({ level: reason ? "warn" : "info", kind: "call", title: `Call script sent to ${guest.guestName}'s page`, detail: reason || script, token: guest.token, text });
+    };
+    if (!isTwilioConfigured()) return asMessage("");
+    stateManager.emit("screen", "call", { callerName, guestName: guest.guestName });
     try {
-      const real = await initiateCall(guest.phone, event.callEvent.script);
-      stateManager.log({ level: "info", kind: "call", title: `Calling ${guest.guestName}`, detail: real ? event.callEvent.callerName : "mock mode, not dialed" });
+      await initiateCall(guest.phone, script);
+      stateManager.log({ level: "info", kind: "call", title: `Calling ${guest.guestName}`, detail: callerName });
     } catch (err) {
-      stateManager.log({ level: "error", kind: "call", title: `Call to ${guest.guestName} failed`, detail: (err as Error).message });
-      // The script still reaches them in writing
-      await deliver(guest, "buzz", buzzText(`📞 ${event.callEvent.callerName}:\n${event.callEvent.script}`));
+      asMessage(`The call failed: ${(err as Error).message}`);
     }
   })();
 
-  await Promise.all([...buzzes, call]);
+  await call;
   stateManager.markEventCompleted(event.id);
 }
 

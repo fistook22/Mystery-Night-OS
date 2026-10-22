@@ -1,10 +1,10 @@
 import type { GuestAssignment } from "../types";
-import { stateManager, newGuestToken } from "../services/state";
+import { stateManager, newGuestToken, newGuestCode } from "../services/state";
 import { loadScenario } from "../services/scenario";
 import { normalizePhone } from "../services/phone";
 import { advance, fireWildcard, prepareWildcards } from "../services/orchestrator";
-import { briefGuest, inviteGuest } from "../services/messaging";
-import { sendText } from "../services/whatsapp";
+import { prepareBriefing } from "../services/messaging";
+import { inviteText } from "../services/texts";
 import { ApiError } from "./util";
 
 interface SetupPayload {
@@ -52,11 +52,23 @@ export function setup(body: SetupPayload) {
   // Keep progress (invites, confirmations, inbox) for guests who stay the same
   const reuse = current?.status === "setup" && current.scenarioId === scenarioId;
   const keep = reuse ? current!.guests : [];
+  const codes = keep.map((k) => k.code);
+  // Only a public address works from guests' homes; a Wi-Fi address would be a dead link
+  const publicBase = process.env.PUBLIC_URL?.replace(/\/+$/, "");
   const assignments: GuestAssignment[] = guests.map((g) => {
     const prev = keep.find((k) => k.phone === g.phone && k.characterId === g.characterId);
-    return prev
+    const base = prev
       ? { ...prev, guestName: g.guestName }
-      : { ...g, token: newGuestToken(), inviteStatus: "not_sent", briefingSent: false, inbox: [] };
+      : { ...g, token: newGuestToken(), code: newGuestCode(codes), inviteStatus: "not_sent" as const, briefingReady: false, briefingSent: false, inbox: [] };
+    codes.push(base.code);
+    const character = scenario.characters.find((c) => c.id === g.characterId)!;
+    return {
+      ...base,
+      inviteText: inviteText({
+        guestName: g.guestName, character, scenario, code: base.code,
+        pageUrl: publicBase && `${publicBase}/g/${base.token}`,
+      }),
+    };
   });
 
   if (reuse) {
@@ -80,21 +92,29 @@ function targets(token?: string): GuestAssignment[] {
   return [guest];
 }
 
-export async function invite(body: { token?: string }) {
-  const state = stateManager.requireState();
-  const scenario = loadScenario(state.scenarioId);
-  // Without a token, invite only those who haven't confirmed yet
-  const list = targets(body.token).filter((g) => body.token || g.inviteStatus === "not_sent" || g.inviteStatus === "failed");
-  for (const g of list) await inviteGuest(g, scenario);
-  return { sent: list.length };
-}
-
+/** Writes the character files and puts them on the guests' pages, ready to send. */
 export async function brief(body: { token?: string }) {
   const state = stateManager.requireState();
   const scenario = loadScenario(state.scenarioId);
-  const list = targets(body.token).filter((g) => body.token || !g.briefingSent);
-  await Promise.all(list.map((g) => briefGuest(g, scenario)));
-  return { sent: list.length };
+  const list = targets(body.token).filter((g) => body.token || !g.briefingReady);
+  await Promise.all(list.map((g) => prepareBriefing(g, scenario)));
+  return { prepared: list.length };
+}
+
+/** The host records what they sent from their own WhatsApp, and who said yes. */
+export function mark(body: { token?: string; inviteStatus?: GuestAssignment["inviteStatus"]; briefingSent?: boolean }) {
+  if (!body.token) throw new ApiError(400, "Which guest?");
+  const [guest] = targets(body.token);
+  if (body.inviteStatus) {
+    if (!["not_sent", "sent", "confirmed", "declined"].includes(body.inviteStatus)) throw new ApiError(400, "Unknown invite status");
+    // Opening the invite again must not undo a confirmation
+    if (!(body.inviteStatus === "sent" && (guest.inviteStatus === "confirmed" || guest.inviteStatus === "declined"))) {
+      guest.inviteStatus = body.inviteStatus;
+    }
+  }
+  if (typeof body.briefingSent === "boolean") guest.briefingSent = body.briefingSent;
+  stateManager.commit();
+  return { ok: true };
 }
 
 export async function start() {
@@ -161,13 +181,10 @@ export function reset() {
   return { ok: true };
 }
 
-export async function testMessage(body: { phone?: string }) {
-  const phone = normalizePhone(body.phone || stateManager.getState()?.hostPhone);
-  if (!phone) throw new ApiError(400, "Enter a phone number to test");
-  try {
-    const real = await sendText(phone, "🕵️ בדיקה מ-Mystery Night OS. אם ההודעה הגיעה, וואטסאפ עובד.");
-    return { ok: true, mock: !real };
-  } catch (err) {
-    throw new ApiError(502, (err as Error).message);
-  }
+/** Puts the join QR code back on the TV, e.g. for a guest who arrives late. */
+export function showJoin() {
+  const state = stateManager.requireState();
+  if (state.status === "setup") throw new ApiError(409, "The TV already shows the join code until the night starts");
+  stateManager.setScreen({ type: "join", title: "הצטרפו לחקירה", body: "סרקו את הקוד והקלידו את הקוד הסודי מההזמנה" });
+  return { ok: true };
 }

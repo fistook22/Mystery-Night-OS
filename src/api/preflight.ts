@@ -2,68 +2,40 @@ import fs from "fs";
 import path from "path";
 import { stateManager } from "../services/state";
 import { loadScenario } from "../services/scenario";
-import { request } from "../services/http";
 import { isClaudeConfigured } from "../services/claude";
-import { businessNumber, inviteTemplateName, isWhatsAppConfigured } from "../services/whatsapp";
 import { isTwilioConfigured } from "../services/twilio";
-import { windowOpen } from "../services/messaging";
-import { publicUrl } from "./util";
+import { guestBaseUrl } from "./util";
 
 type Level = "ok" | "warn" | "fail";
 interface Check { id: string; group: string; label: string; level: Level; detail: string }
+
+const PORT = parseInt(process.env.PORT ?? "3000", 10);
 
 /** Everything that could go wrong on the night, checked in one place. */
 export async function runPreflight(): Promise<Check[]> {
   const checks: Check[] = [];
   const add = (group: string, id: string, label: string, level: Level, detail: string) => checks.push({ id, group, label, level, detail });
 
-  // ── Services ──
-  add("Services", "claude", "Claude (AI writing)", isClaudeConfigured() ? "ok" : "warn",
-    isClaudeConfigured() ? "Personal briefings and wildcard twists are generated." : "No ANTHROPIC_API_KEY. Briefings use the scenario text and wildcards use 3 built-in twists.");
+  // ── Setup ──
+  const base = guestBaseUrl(PORT);
+  add("Setup", "address", "Guests can reach their pages", base ? "ok" : "fail",
+    base
+      ? `Phones on your Wi-Fi open ${base}. Guests must be on the same Wi-Fi as this laptop.`
+      : "This laptop isn't on a network. Connect it to the home Wi-Fi.");
 
-  if (!isWhatsAppConfigured()) {
-    add("Services", "whatsapp", "WhatsApp", "warn", "Not configured: messages appear only on each guest's private page. Fine for a test, not for the real night.");
-  } else {
-    try {
-      const info = (await request(
-        `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION ?? "v21.0"}/${process.env.WHATSAPP_PHONE_ID}?fields=display_phone_number,verified_name`,
-        { headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` }, timeoutMs: 8000 }
-      )) as { display_phone_number?: string; verified_name?: string };
-      add("Services", "whatsapp", "WhatsApp", "ok", `Connected as ${info.verified_name ?? "?"} (${info.display_phone_number ?? "?"}).`);
-    } catch (err) {
-      add("Services", "whatsapp", "WhatsApp", "fail", (err as Error).message);
-    }
-    add("Services", "template", "Invite template", inviteTemplateName() ? "ok" : "warn",
-      inviteTemplateName() ? `Using "${inviteTemplateName()}".` : "No approved template. Send each guest their invite from your own WhatsApp (Copy invite).");
-    add("Services", "join", "Join links", businessNumber() ? "ok" : "warn",
-      businessNumber() ? "Guests can tap a link to message the game number." : "Set WHATSAPP_DISPLAY_NUMBER so invites include a tap-to-join link.");
-    add("Services", "verify", "Webhook verify token", process.env.WHATSAPP_VERIFY_TOKEN ? "ok" : "fail",
-      process.env.WHATSAPP_VERIFY_TOKEN ? "Set." : "Set WHATSAPP_VERIFY_TOKEN, or Meta can't connect the webhook and guest replies are lost.");
-  }
+  add("Setup", "claude", "Claude (AI writing)", isClaudeConfigured() ? "ok" : "warn",
+    isClaudeConfigured() ? "Personal character files and wildcard twists are written by Claude." : "No ANTHROPIC_API_KEY. Character files use the scenario text, and wildcards use 3 built-in twists.");
 
-  const pub = publicUrl();
-  if (!pub) {
-    add("Services", "public", "Public address", isWhatsAppConfigured() ? "fail" : "warn",
-      "PUBLIC_URL isn't set. WhatsApp replies can't reach this laptop, and guest page links only work on your Wi-Fi.");
-  } else {
-    try {
-      await request(`${pub}/api/health`, { timeoutMs: 8000 });
-      add("Services", "public", "Public address", "ok", `${pub} reaches this server.`);
-    } catch (err) {
-      add("Services", "public", "Public address", "fail", `${pub} doesn't reach this server: ${(err as Error).message}. Is the tunnel running?`);
-    }
-  }
-
-  add("Services", "twilio", "Voice calls", isTwilioConfigured() ? "ok" : "warn",
-    isTwilioConfigured() ? "Twilio connected." : "Not configured. The call script is sent as a private message instead.");
+  add("Setup", "twilio", "Voice calls", "ok",
+    isTwilioConfigured() ? "Twilio connected: call events ring the guest's phone." : "Off. Call scripts arrive as a private message instead.");
 
   try {
     const dir = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
     fs.mkdirSync(dir, { recursive: true });
     fs.accessSync(dir, fs.constants.W_OK);
-    add("Services", "storage", "Saving progress", "ok", "The night survives a restart.");
+    add("Setup", "storage", "Saving progress", "ok", "The night survives a restart.");
   } catch (err) {
-    add("Services", "storage", "Saving progress", "fail", `Can't write the data folder: ${(err as Error).message}`);
+    add("Setup", "storage", "Saving progress", "fail", `Can't write the data folder: ${(err as Error).message}`);
   }
 
   // ── This night ──
@@ -90,19 +62,21 @@ export async function runPreflight(): Promise<Check[]> {
     add("Night", "clues", "Private clues have a reader", "warn", `Nobody plays ${names}, so their private clues won't be sent.`);
   }
 
+  const invited = state.guests.filter((g) => g.inviteStatus !== "not_sent").length;
+  add("Night", "invited", "Invites sent", invited === n ? "ok" : "warn", `${invited} of ${n} invited.`);
+
   const confirmed = state.guests.filter((g) => g.inviteStatus === "confirmed").length;
-  add("Night", "confirmed", "Guests confirmed", confirmed === n ? "ok" : "warn", `${confirmed} of ${n} replied yes.`);
+  add("Night", "confirmed", "Guests confirmed", confirmed === n ? "ok" : "warn", `${confirmed} of ${n} marked as coming.`);
 
   const briefed = state.guests.filter((g) => g.briefingSent).length;
-  add("Night", "briefed", "Character files sent", briefed === n ? "ok" : "warn", `${briefed} of ${n} have their character file.`);
+  add("Night", "briefed", "Character files sent", briefed === n ? "ok" : "warn", `${briefed} of ${n} sent.`);
 
-  if (isWhatsAppConfigured()) {
-    const closed = state.guests.filter((g) => !windowOpen(g)).map((g) => g.guestName);
-    add("Night", "window", "WhatsApp can reach everyone", closed.length ? "warn" : "ok",
-      closed.length
-        ? `No message from ${closed.join(", ")} in the last 24h, so private clues to them will fail. On the night, ask everyone to tap their join link once.`
-        : "Every guest messaged in the last 24h.");
-  }
+  const online = new Set(stateManager.onlineGuests());
+  const offline = state.guests.filter((g) => !online.has(g.token)).map((g) => g.guestName);
+  add("Night", "pages", "Private pages open", offline.length ? "warn" : "ok",
+    offline.length
+      ? `Not open yet: ${offline.join(", ")}. When guests arrive, they scan the QR code on the TV and type their code.`
+      : "Every guest has their private page open.");
 
   add("Night", "wildcards", "Wildcard twists ready", state.wildcardPool.length ? "ok" : "warn",
     state.wildcardPool.length ? `${state.wildcardPool.length} ready.` : "None prepared yet. They'll be written live when pressed.");

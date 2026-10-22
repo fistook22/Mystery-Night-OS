@@ -249,7 +249,7 @@
         <select id="scenario-select"><option value="">Loading…</option></select>
       </div>
       <div class="field">
-        <label for="host-phone">Your phone (for a test message)</label>
+        <label for="host-phone">Your phone (optional)</label>
         <input type="tel" id="host-phone" placeholder="050-1234567" />
       </div>
     </div>
@@ -269,15 +269,15 @@
 
   <div class="step" id="step-invite" hidden>
     <h2><span class="num">3</span> Invite &amp; brief</h2>
-    <p class="hint" id="invite-hint"></p>
+    <p class="hint">Each <b>WhatsApp ↗</b> button opens your own WhatsApp with the message already written to that friend. Press send there, then come back.
+      Send the invite first, then the character file a few days before the night. When a friend says yes, mark them as coming.</p>
     <div class="row">
-      <button class="btn" id="btn-copy-all" type="button">Copy all invites</button>
-      <button class="btn" id="btn-send-invites" type="button">Send invites by WhatsApp</button>
-      <button class="btn" id="btn-send-briefs" type="button">Send character files</button>
+      <button class="btn" id="btn-send-briefs" type="button">Write character files</button>
+      <span class="hint" id="brief-hint" style="font-size:12px;color:var(--text-dim)"></span>
     </div>
     <div class="table-wrap">
       <table class="status-table">
-        <thead><tr><th>Guest</th><th>Invite</th><th>Character file</th><th>WhatsApp</th><th></th></tr></thead>
+        <thead><tr><th>Guest</th><th>Invite</th><th>RSVP</th><th>Character file</th><th>Page</th></tr></thead>
         <tbody id="guest-status"></tbody>
       </table>
     </div>
@@ -288,7 +288,6 @@
     <p class="hint">Run this the afternoon before, and again 30 minutes before guests arrive.</p>
     <div class="row">
       <button class="btn" id="btn-preflight" type="button">Run checks</button>
-      <button class="btn" id="btn-test-message" type="button">Send me a test WhatsApp</button>
     </div>
     <div class="checks" id="checks"></div>
   </div>
@@ -297,7 +296,7 @@
     <div class="start-bar">
       <div>
         <h2>Ready?</h2>
-        <p class="hint">Start shows the first event on the TV. Open the TV screen first and click it once for full screen and sound.</p>
+        <p class="hint">Until you start, the TV shows the QR code guests scan to open their private page. Open the TV screen and click it once for full screen and sound.</p>
       </div>
       <div class="row">
         <button class="btn danger" id="btn-reset-setup" type="button">Discard this night</button>
@@ -317,6 +316,7 @@
         <button class="btn btn-pause" id="btn-pause" type="button">⏸ Pause</button>
         <button class="btn btn-wildcard" id="btn-wildcard" type="button">⚡ Wildcard</button>
       </div>
+      <button class="btn" id="btn-show-join" type="button">Show join QR on TV</button>
       <label class="toggle" for="auto-toggle"><input type="checkbox" id="auto-toggle" /> Auto-advance on the scenario's timings</label>
     </div>
     <div class="sidebar-section">
@@ -513,28 +513,78 @@ $('btn-save-guests').addEventListener('click', (e) => act(e.target, async () => 
 
 // ── Setup: invites & briefings ─────────────────────────────────────────────
 function guestPageUrl(token) {
-  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
-  const base = config.publicUrl || (local && config.lanUrls[0]) || location.origin;
-  return `${base}/g/${token}`;
+  return `${config.guestBaseUrl || location.origin}/g/${token}`;
 }
 
-// Same format as joinLink() in src/services/whatsapp.ts
-function joinLink(token) {
-  if (!config.whatsapp.joinNumber) return null;
-  return `https://wa.me/${config.whatsapp.joinNumber}?text=${encodeURIComponent('🕵️ אני בפנים #' + token)}`;
+// Opens the host's own WhatsApp with the message already written
+function whatsappLink(phone, text) {
+  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
 }
 
-function inviteMessage(g) {
-  const c = character(g.characterId);
-  const join = joinLink(g.token);
-  return [
-    `🕵️ ${scenario.title}`,
-    `${g.guestName}, הוזמנת לערב תעלומת רצח! הדמות שלך: *${c?.name}* (${c?.role}).`,
-    join ? `\n1. לחצו כאן ושלחו את ההודעה כדי לקבל את קובץ הדמות בוואטסאפ:\n${join}` : '',
-    `\n${join ? '2. ' : ''}הדף הסודי שלך (שם יופיעו כל ההודעות הפרטיות):\n${guestPageUrl(g.token)}`,
-    `\nאל תספרו לאף אחד מי אתם 🤫`,
-  ].filter(Boolean).join('\n');
+function briefingOf(g) {
+  return g.inbox.find(m => m.kind === 'briefing')?.text;
 }
+
+function character(id) {
+  return scenario?.characters.find(c => c.id === id);
+}
+
+const RSVP = { not_sent: 'Not invited yet', sent: 'Invited', confirmed: 'Coming', declined: 'Not coming' };
+
+function renderGuestStatus() {
+  const online = new Set(state.online ?? []);
+  const ready = state.guests.filter(g => g.briefingReady).length;
+  $('brief-hint').textContent = ready === state.guests.length ? 'All character files are written.' : `${ready} of ${state.guests.length} written. Claude personalizes them if a key is set.`;
+  $('btn-send-briefs').textContent = ready ? 'Write missing character files' : 'Write character files';
+
+  $('guest-status').innerHTML = state.guests.map(g => {
+    const c = character(g.characterId);
+    const briefing = briefingOf(g);
+    return `<tr>
+      <td>
+        <div class="guest-name">${esc(g.guestName)} <span class="chip dim" title="Join code">${esc(g.code)}</span></div>
+        <div class="guest-char" dir="rtl">${esc(c?.name)} — ${esc(c?.role)}</div>
+        <div class="guest-char">${esc(g.phone)}</div>
+      </td>
+      <td><div class="actions">
+        <a class="btn small" href="${esc(whatsappLink(g.phone, g.inviteText))}" target="_blank" rel="noopener" data-sent-invite="${esc(g.token)}">WhatsApp ↗</a>
+        <button class="btn small" type="button" data-copy="${esc(g.token)}">Copy</button>
+      </div></td>
+      <td>
+        <select data-rsvp="${esc(g.token)}" aria-label="RSVP for ${esc(g.guestName)}">
+          ${Object.entries(RSVP).map(([v, l]) => `<option value="${v}" ${g.inviteStatus === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </td>
+      <td><div class="actions">
+        ${briefing
+          ? `<a class="btn small" href="${esc(whatsappLink(g.phone, briefing))}" target="_blank" rel="noopener" data-sent-brief="${esc(g.token)}">WhatsApp ↗</a>`
+          : `<span class="chip dim">Not written</span>`}
+        <button class="btn small" type="button" data-brief="${esc(g.token)}">${briefing ? 'Rewrite' : 'Write'}</button>
+      </div>${g.briefingSent ? '<div style="margin-top:6px"><span class="chip ok">Sent</span></div>' : ''}</td>
+      <td><div class="actions">
+        <a class="btn small" href="${esc(guestPageUrl(g.token))}" target="_blank" rel="noopener">Open ↗</a>
+        <span class="chip ${online.has(g.token) ? 'ok' : 'dim'}">${online.has(g.token) ? 'Open now' : 'Closed'}</span>
+      </div></td>
+    </tr>`;
+  }).join('');
+}
+
+$('guest-status').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-copy],[data-brief],[data-sent-invite],[data-sent-brief]');
+  if (!t) return;
+  const g = state.guests.find(x => x.token === (t.dataset.copy || t.dataset.brief || t.dataset.sentInvite || t.dataset.sentBrief));
+  if (!g) return;
+  if (t.dataset.copy) copyText(g.inviteText, `${g.guestName}'s invite`);
+  if (t.dataset.brief) act(t, () => api('/api/host/brief', { token: g.token }), `Character file for ${g.guestName} is ready`);
+  // The link itself opens WhatsApp; record that it was sent
+  if (t.dataset.sentInvite) api('/api/host/mark', { token: g.token, inviteStatus: 'sent' }).catch(() => {});
+  if (t.dataset.sentBrief) api('/api/host/mark', { token: g.token, briefingSent: true }).catch(() => {});
+});
+
+$('guest-status').addEventListener('change', (e) => {
+  const token = e.target.dataset.rsvp;
+  if (token) act(null, () => api('/api/host/mark', { token, inviteStatus: e.target.value }));
+});
 
 async function copyText(text, label) {
   try {
@@ -545,66 +595,7 @@ async function copyText(text, label) {
   }
 }
 
-function character(id) {
-  return scenario?.characters.find(c => c.id === id);
-}
-
-function windowOpen(g) {
-  return g.lastInboundAt && Date.now() - new Date(g.lastInboundAt).getTime() < 24 * 3600 * 1000;
-}
-
-const INVITE_CHIP = {
-  not_sent: ['dim', 'Not sent'], sent: ['warn', 'Sent'], failed: ['bad', 'Failed'],
-  confirmed: ['ok', 'Confirmed'], declined: ['bad', 'Declined'],
-};
-
-function renderGuestStatus() {
-  const wa = config.whatsapp;
-  $('invite-hint').innerHTML = !wa.configured
-    ? 'WhatsApp isn\'t connected, so messages go only to each guest\'s private page. Use <b>Copy invite</b> and send it from your own WhatsApp.'
-    : wa.template
-      ? 'Invites go out with your approved template. When a guest replies "כן" or taps their join link, their character file is sent automatically.'
-      : 'No approved template yet, so the game number can\'t message guests first. Send each guest their invite from your own WhatsApp (<b>Copy invite</b>). When they tap the link inside, they\'re connected and get their character file automatically.';
-  $('btn-send-invites').hidden = !wa.configured;
-
-  $('guest-status').innerHTML = state.guests.map(g => {
-    const c = character(g.characterId);
-    const [cls, label] = INVITE_CHIP[g.inviteStatus] ?? ['dim', g.inviteStatus];
-    const win = !wa.configured ? ['dim', 'Page only'] : windowOpen(g) ? ['ok', 'Connected'] : ['warn', 'Not connected'];
-    return `<tr>
-      <td>
-        <div class="guest-name">${esc(g.guestName)}</div>
-        <div class="guest-char" dir="rtl">${esc(c?.name)} — ${esc(c?.role)}</div>
-        <div class="guest-char">${esc(g.phone)}</div>
-        ${g.lastError ? `<div class="guest-error">${esc(g.lastError)}</div>` : ''}
-      </td>
-      <td><span class="chip ${cls}">${label}</span></td>
-      <td><span class="chip ${g.briefingSent ? 'ok' : 'dim'}">${g.briefingSent ? 'Sent' : 'Not yet'}</span></td>
-      <td><span class="chip ${win[0]}">${win[1]}</span></td>
-      <td><div class="actions">
-        <button class="btn small" type="button" data-copy="${esc(g.token)}">Copy invite</button>
-        <a class="btn small" href="${esc(guestPageUrl(g.token))}" target="_blank" rel="noopener">Page ↗</a>
-        ${wa.configured ? `<button class="btn small" type="button" data-invite="${esc(g.token)}">Invite</button>` : ''}
-        <button class="btn small" type="button" data-brief="${esc(g.token)}">${g.briefingSent ? 'Resend file' : 'Send file'}</button>
-      </div></td>
-    </tr>`;
-  }).join('');
-}
-
-$('guest-status').addEventListener('click', (e) => {
-  const t = e.target;
-  const g = state.guests.find(x => x.token === (t.dataset.copy || t.dataset.invite || t.dataset.brief));
-  if (!g) return;
-  if (t.dataset.copy) copyText(inviteMessage(g), `${g.guestName}'s invite`);
-  if (t.dataset.invite) act(t, () => api('/api/host/invite', { token: g.token }), `Invite sent to ${g.guestName}`);
-  if (t.dataset.brief) act(t, () => api('/api/host/brief', { token: g.token }), `Character file sent to ${g.guestName}`);
-});
-
-$('btn-copy-all').addEventListener('click', () => {
-  copyText(state.guests.map(g => `── ${g.guestName} ──\n${inviteMessage(g)}`).join('\n\n'), 'All invites');
-});
-$('btn-send-invites').addEventListener('click', (e) => act(e.target, () => api('/api/host/invite', {}), r => `${r.sent} invites sent`));
-$('btn-send-briefs').addEventListener('click', (e) => act(e.target, () => api('/api/host/brief', {}), r => r.sent ? `${r.sent} character files sent` : 'Everyone already has their file'));
+$('btn-send-briefs').addEventListener('click', (e) => act(e.target, () => api('/api/host/brief', {}), r => r.prepared ? `${r.prepared} character files written` : 'All character files are already written'));
 
 // ── Setup: pre-flight ──────────────────────────────────────────────────────
 async function runPreflight(button) {
@@ -619,9 +610,6 @@ async function runPreflight(button) {
   });
 }
 $('btn-preflight').addEventListener('click', (e) => runPreflight(e.target));
-$('btn-test-message').addEventListener('click', (e) => act(e.target,
-  () => api('/api/host/test-message', { phone: $('host-phone').value }),
-  r => r.mock ? 'WhatsApp isn\'t connected: the test was only written to the server log' : 'Test sent. Check your phone.'));
 
 $('btn-start').addEventListener('click', (e) => act(e.target, () => api('/api/host/start', {}), 'The night has started'));
 
@@ -658,6 +646,7 @@ $('btn-wildcard').addEventListener('click', (e) => {
   e.target.textContent = '⚡ Writing…';
   act(e.target, () => api('/api/host/wildcard', {}), r => `Wildcard: ${r.title}`).finally(() => { e.target.textContent = '⚡ Wildcard'; });
 });
+$('btn-show-join').addEventListener('click', (e) => act(e.target, () => api('/api/host/show-join', {}), 'The join QR code is on the TV until the next event'));
 $('auto-toggle').addEventListener('change', (e) => act(null, () => api('/api/host/auto', { enabled: e.target.checked })));
 
 function elapsedMs() {
@@ -695,12 +684,12 @@ function renderLive() {
   $('auto-toggle').checked = !!state.autoAdvance;
   $('ended-box').hidden = !ended;
 
+  const online = new Set(state.online ?? []);
   $('guest-mini-list').innerHTML = state.guests.map(g => {
-    const dot = g.lastError ? 'bad' : !config.whatsapp.configured ? '' : windowOpen(g) ? 'ok' : 'warn';
-    const title = g.lastError || (dot === 'warn' ? 'WhatsApp not connected: messages reach the private page only' : '');
-    return `<div class="guest-mini ${g.lastError ? 'has-error' : ''}" title="${esc(title)}">
-      <div><div class="guest-name">${esc(g.guestName)}</div><div class="guest-char" dir="rtl">${esc(character(g.characterId)?.name)}</div></div>
-      <span class="dot ${dot}"></span></div>`;
+    const on = online.has(g.token);
+    return `<div class="guest-mini" title="${on ? 'Private page is open' : 'Private page is closed: messages wait there until they open it'}">
+      <div><div class="guest-name">${esc(g.guestName)} <span class="guest-char">${esc(g.code)}</span></div><div class="guest-char" dir="rtl">${esc(character(g.characterId)?.name)}</div></div>
+      <span class="dot ${on ? 'ok' : 'warn'}"></span></div>`;
   }).join('');
   renderNextHint();
 }
@@ -720,13 +709,20 @@ function renderNextHint() {
 }
 setInterval(renderNextHint, 1000);
 
+// Private messages can also go out from the host's WhatsApp, e.g. if a guest's page is closed
+function resendLink(a) {
+  const g = a.token && state?.guests.find(x => x.token === a.token);
+  if (!g || !a.text) return '';
+  return `<a class="btn small" style="display:inline-block;margin-top:8px" href="${esc(whatsappLink(g.phone, a.text))}" target="_blank" rel="noopener">Also send on WhatsApp ↗</a>`;
+}
+
 let activity = [];
 function renderFeed() {
   $('feed-count').textContent = `${activity.length} entries`;
   $('feed').innerHTML = activity.slice().reverse().map(a => `
     <div class="log-entry ${a.level}">
       <div class="log-time">${new Date(a.at).toLocaleTimeString('en-GB')}</div>
-      <div><div class="log-type ${a.kind}">${esc(a.kind)}</div><div class="log-title">${esc(a.title)}</div>${a.detail ? `<div class="log-detail" dir="auto">${esc(a.detail)}</div>` : ''}</div>
+      <div><div class="log-type ${a.kind}">${esc(a.kind)}</div><div class="log-title">${esc(a.title)}</div>${a.detail ? `<div class="log-detail" dir="auto">${esc(a.detail)}</div>` : ''}${resendLink(a)}</div>
     </div>`).join('');
 }
 

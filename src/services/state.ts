@@ -1,11 +1,10 @@
 import fs from "fs";
 import path from "path";
-import { randomUUID, randomBytes } from "crypto";
+import { randomUUID, randomBytes, randomInt } from "crypto";
 import type { ServerResponse } from "http";
 import type {
   ActivityEntry, GameState, GameStatus, GuestAssignment, InboxMessage, ScreenEvent, SSEMessage, SSERole,
 } from "../types";
-import { samePhone } from "./phone";
 
 type SSEClient = { id: string; res: ServerResponse; role: SSERole; token?: string };
 
@@ -15,6 +14,14 @@ const MAX_ACTIVITY = 300;
 
 export function newGuestToken(): string {
   return randomBytes(4).toString("hex");
+}
+
+/** A 4-digit join code not used by any other guest in the list. */
+export function newGuestCode(taken: string[]): string {
+  for (;;) {
+    const code = String(randomInt(1000, 10000));
+    if (!taken.includes(code)) return code;
+  }
 }
 
 class StateManager {
@@ -138,8 +145,8 @@ class StateManager {
   }
 
   // ── Guests ───────────────────────────────────────────────────────────────
-  findGuestByPhone(phone: string): GuestAssignment | undefined {
-    return this.state?.guests.find((g) => samePhone(g.phone, phone));
+  findGuestByCode(code: string): GuestAssignment | undefined {
+    return this.state?.guests.find((g) => g.code === code);
   }
 
   findGuestByToken(token: string): GuestAssignment | undefined {
@@ -169,6 +176,7 @@ class StateManager {
   registerSSEClient(res: ServerResponse, role: SSERole, token?: string): string {
     const client: SSEClient = { id: randomUUID(), res, role, token };
     this.clients.push(client);
+    if (role === "guest" && token) this.guestPresenceChanged(token);
     // Bring the new viewer up to date immediately
     this.write(client, "state", this.viewFor(client));
     if (role === "screen" && this.state?.lastScreenEvent && this.state.status !== "setup") {
@@ -178,7 +186,22 @@ class StateManager {
   }
 
   removeSSEClient(id: string): void {
+    const client = this.clients.find((c) => c.id === id);
     this.clients = this.clients.filter((c) => c.id !== id);
+    if (client?.role === "guest" && client.token) this.guestPresenceChanged(client.token);
+  }
+
+  /** Tokens of guests whose private page is open right now. */
+  onlineGuests(): string[] {
+    return [...new Set(this.clients.filter((c) => c.role === "guest" && c.token).map((c) => c.token!))];
+  }
+
+  private guestPresenceChanged(token: string): void {
+    const guest = this.findGuestByToken(token);
+    if (!guest) return;
+    guest.lastSeenAt = new Date().toISOString();
+    this.save();
+    for (const host of this.clients.filter((c) => c.role === "host")) this.write(host, "state", this.viewFor(host));
   }
 
   emit(role: SSERole, type: SSEMessage["type"], payload: unknown): void {
@@ -198,7 +221,7 @@ class StateManager {
   /** Each role sees only what it should: phones and secrets stay on the host. */
   private viewFor(client: SSEClient): unknown {
     const s = this.state;
-    if (client.role === "host") return s;
+    if (client.role === "host") return s && { ...s, online: this.onlineGuests() };
     if (client.role === "screen") return s ? { status: s.status, scenarioId: s.scenarioId } : null;
     const guest = client.token ? this.findGuestByToken(client.token) : undefined;
     return s && guest ? { status: s.status, guestName: guest.guestName } : null;

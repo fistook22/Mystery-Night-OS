@@ -1,3 +1,4 @@
+// "whatsapp" in scenario files means a private message (delivered to the guest's page)
 export type DeliveryChannel = "screen" | "whatsapp" | "call";
 
 // setup: guests entered, invites/briefings going out, night not started yet
@@ -14,7 +15,7 @@ export interface Character {
 }
 
 export interface ScreenEvent {
-  type: "video" | "news" | "audio" | "announcement" | "cctv" | "evidence" | "missing" | "social" | "newspaper" | "reveal";
+  type: "video" | "news" | "audio" | "announcement" | "cctv" | "evidence" | "missing" | "social" | "newspaper" | "reveal" | "join";
   title: string;
   body: string;
   mediaUrl?: string;
@@ -90,14 +91,13 @@ export interface Scenario {
   };
 }
 
-export type InviteStatus = "not_sent" | "sent" | "failed" | "confirmed" | "declined";
+/** Tracked by the host: invites go out from the host's own WhatsApp. */
+export type InviteStatus = "not_sent" | "sent" | "confirmed" | "declined";
 
 export interface InboxMessage {
   at: string;
   kind: "invite" | "briefing" | "buzz" | "reveal" | "system";
   text: string;
-  /** How it reached the guest: WhatsApp, or only the private web page. */
-  delivered: "whatsapp" | "page" | "failed";
 }
 
 export interface GuestAssignment {
@@ -105,22 +105,31 @@ export interface GuestAssignment {
   characterId: string;
   /** Digits only, international format without "+", e.g. 972501234567. */
   phone: string;
-  /** Secret for the guest's private page (/g/<token>) and WhatsApp join code. */
+  /** Secret in the guest's private page address (/g/<token>). */
   token: string;
+  /** 4-digit code from the invite; typed on the join page to reach /g/<token>. */
+  code: string;
   inviteStatus: InviteStatus;
+  /** Ready-to-send invite, opened in the host's own WhatsApp. */
+  inviteText: string;
+  /** The character file text has been written and put on the guest's page. */
+  briefingReady: boolean;
+  /** The host opened WhatsApp to send the character file. */
   briefingSent: boolean;
-  /** Last time the guest messaged us; WhatsApp allows free text for 24h after it. */
-  lastInboundAt?: string;
-  lastError?: string;
+  /** Last time the guest's private page connected. */
+  lastSeenAt?: string;
   inbox: InboxMessage[];
 }
 
 export interface ActivityEntry {
   at: string;
   level: "info" | "warn" | "error";
-  kind: "screen" | "buzz" | "call" | "inbound" | "system" | "wildcard";
+  kind: "screen" | "buzz" | "call" | "system" | "wildcard";
   title: string;
   detail?: string;
+  /** For private messages: lets the host resend it from their own WhatsApp. */
+  token?: string;
+  text?: string;
 }
 
 export interface GameState {
@@ -150,7 +159,7 @@ export interface GameState {
 export type SSERole = "host" | "screen" | "guest";
 
 export interface SSEMessage {
-  type: "state" | "event_fired" | "screen_update" | "buzz" | "call" | "activity" | "inbox" | "error";
+  type: "state" | "event_fired" | "screen_update" | "nudge" | "call" | "activity" | "inbox" | "error";
   payload: unknown;
   timestamp: string;
 }

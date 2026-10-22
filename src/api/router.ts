@@ -1,15 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "http";
+import QRCode from "qrcode";
 import type { SSERole } from "../types";
 import * as host from "./host";
 import { handleSSE } from "./sse";
-import { handleWhatsAppVerify, handleWhatsAppWebhook } from "./webhook";
-import { guestView } from "./guest";
+import { guestView, joinByCode } from "./guest";
 import { runPreflight } from "./preflight";
 import { serveStatic } from "./static";
-import { ApiError, isHost, json, lanUrls, publicUrl, readJson } from "./util";
+import { ApiError, guestBaseUrl, isHost, json, lanUrls, readJson } from "./util";
 import { listScenarios, loadScenario } from "../services/scenario";
 import { stateManager } from "../services/state";
-import { businessNumber, inviteTemplateName, isWhatsAppConfigured } from "../services/whatsapp";
 
 const PORT = parseInt(process.env.PORT ?? "3000", 10);
 
@@ -18,16 +17,16 @@ type Handler = (body: any) => unknown;
 // POST /api/host/<action>
 const HOST_ACTIONS: Record<string, Handler> = {
   setup: host.setup,
-  invite: host.invite,
   brief: host.brief,
+  mark: host.mark,
   start: host.start,
   next: host.next,
   pause: host.pause,
   resume: host.resume,
   wildcard: host.wildcard,
   auto: host.setAutoAdvance,
+  "show-join": host.showJoin,
   reset: host.reset,
-  "test-message": host.testMessage,
 };
 
 export async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -39,24 +38,26 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
     if (pathname === "/api/health") return json(res, 200, { ok: true });
 
     if (pathname === "/api/config" && method === "GET") {
-      return json(res, 200, {
-        pinRequired: !!process.env.HOST_PIN,
-        publicUrl: publicUrl(),
-        lanUrls: lanUrls(PORT),
-        whatsapp: { configured: isWhatsAppConfigured(), template: inviteTemplateName() ?? null, joinNumber: businessNumber() ?? null },
-      });
+      return json(res, 200, { pinRequired: !!process.env.HOST_PIN, guestBaseUrl: guestBaseUrl(PORT), lanUrls: lanUrls(PORT) });
+    }
+
+    // QR code for the TV: opens the join page on the guests' phones
+    if (pathname === "/api/join-qr.svg" && method === "GET") {
+      const svg = await QRCode.toString(`${guestBaseUrl(PORT) ?? `http://localhost:${PORT}`}/join`, { type: "svg", margin: 1 });
+      res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
+      return void res.end(svg);
+    }
+
+    if (pathname === "/api/join" && method === "POST") {
+      const { code } = await readJson<{ code?: string }>(req);
+      return json(res, 200, joinByCode(String(code ?? "")));
     }
 
     if (pathname === "/api/events" && method === "GET") {
       const role = (url.searchParams.get("role") ?? "screen") as SSERole;
-      if (role === "host" && !isHost(req, url)) throw new ApiError(401, "Wrong PIN");
       if (!["host", "screen", "guest"].includes(role)) throw new ApiError(400, "Unknown role");
+      if (role === "host" && !isHost(req, url)) throw new ApiError(401, "Wrong PIN");
       return handleSSE(req, res, role, url.searchParams.get("token") ?? undefined);
-    }
-
-    if (pathname === "/api/webhook/whatsapp") {
-      if (method === "GET") return handleWhatsAppVerify(res, url);
-      if (method === "POST") return await handleWhatsAppWebhook(req, res);
     }
 
     const guestMatch = pathname.match(/^\/api\/guest\/([0-9a-f]{8})$/i);
@@ -71,7 +72,10 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
       const scenarioMatch = pathname.match(/^\/api\/scenarios\/([a-z0-9-]+)$/i);
       if (scenarioMatch && method === "GET") return json(res, 200, loadScenario(scenarioMatch[1]));
 
-      if (pathname === "/api/state" && method === "GET") return json(res, 200, stateManager.getState());
+      if (pathname === "/api/state" && method === "GET") {
+        const s = stateManager.getState();
+        return json(res, 200, s && { ...s, online: stateManager.onlineGuests() });
+      }
       if (pathname === "/api/preflight" && method === "GET") return json(res, 200, await runPreflight());
 
       const action = pathname.match(/^\/api\/host\/([a-z-]+)$/)?.[1];

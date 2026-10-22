@@ -26,10 +26,6 @@ async function startServer(extraEnv: Record<string, string> = {}) {
     PORT: String(PORT),
     DATA_DIR,
     ANTHROPIC_API_KEY: "",
-    WHATSAPP_TOKEN: "",
-    WHATSAPP_PHONE_ID: "",
-    WHATSAPP_APP_SECRET: "",
-    WHATSAPP_DISPLAY_NUMBER: "972500000000",
     TWILIO_ACCOUNT_SID: "",
     PUBLIC_URL: "",
     HOST_PIN: PIN,
@@ -91,16 +87,6 @@ function listen(query: string) {
   return { messages, close: () => controller.abort() };
 }
 
-function webhook(from: string, text: string) {
-  return fetch(`${BASE}/api/webhook/whatsapp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      entry: [{ changes: [{ value: { contacts: [{ wa_id: from, profile: { name: "Test" } }], messages: [{ from, type: "text", text: { body: text } }] } }] }],
-    }),
-  });
-}
-
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor<T>(what: string, fn: () => Promise<T | undefined | false> | T | undefined | false, ms = 5000): Promise<T> {
@@ -138,26 +124,35 @@ async function playScenario(id: string) {
   state = await api("/api/host/setup", { scenarioId: id, guests, hostPhone: "0500000099" });
   assert.equal(state.guests[0].token, g1.token);
 
-  // Guest 1 taps their join link (from a differently formatted number); guest 2 replies "כן"
-  await webhook("972500000099", `🕵️ אני בפנים #${g1.token}`);
-  await webhook(g2.phone, "כן");
-  state = await waitFor("both guests confirmed and briefed", async () => {
-    const s = await api("/api/state");
-    return s.guests[0].briefingSent && s.guests[1].briefingSent && s;
-  });
+  // Invites carry the join code and open the host's WhatsApp
+  assert.ok(state.guests.every((g: any) => /^\d{4}$/.test(g.code) && g.inviteText.includes(g.code)), "every invite has a 4-digit code");
+  assert.equal(new Set(state.guests.map((g: any) => g.code)).size, state.guests.length, "codes are unique");
+
+  // The host records what they sent and who is coming
+  await api("/api/host/mark", { token: g1.token, inviteStatus: "sent" });
+  await api("/api/host/mark", { token: g1.token, inviteStatus: "confirmed" });
+  await api("/api/host/mark", { token: g1.token, inviteStatus: "sent" }); // reopening the invite keeps the RSVP
+  await api("/api/host/mark", { token: g2.token, inviteStatus: "declined" });
+  state = await api("/api/state");
   assert.equal(state.guests[0].inviteStatus, "confirmed");
-  assert.equal(state.guests[0].phone, "972500000099", "join code re-links the phone");
-  assert.equal(state.guests[1].inviteStatus, "confirmed");
+  assert.equal(state.guests[1].inviteStatus, "declined");
 
-  // Unknown numbers are logged, not crashed on
-  await webhook("15550001111", "hello?");
-
-  // Brief the rest
+  // Character files are written onto each guest's page, ready to send
   await api("/api/host/brief", {});
   state = await api("/api/state");
-  assert.ok(state.guests.every((g: any) => g.briefingSent), "everyone has a character file");
+  assert.ok(state.guests.every((g: any) => g.briefingReady), "every character file is written");
   const briefing = state.guests[2].inbox.find((m: any) => m.kind === "briefing");
   assert.ok(briefing?.text.includes(scenario.characters.find((c: any) => c.id === state.guests[2].characterId).name));
+  await api("/api/host/brief", { token: g1.token }); // rewriting replaces, never duplicates
+  state = await api("/api/state");
+  assert.equal(state.guests[0].inbox.filter((m: any) => m.kind === "briefing").length, 1);
+
+  // Joining with the code from the invite
+  await assert.rejects(api("/api/join", { code: "0000" }), /404/);
+  const joined = await api("/api/join", { code: g1.code });
+  assert.equal(joined.token, g1.token);
+  const qr = await fetch(`${BASE}/api/join-qr.svg`);
+  assert.ok(qr.ok && (await qr.text()).startsWith("<svg"), "QR code for the TV");
 
   const preflight = await api("/api/preflight");
   assert.ok(Array.isArray(preflight) && preflight.length > 3);
@@ -167,11 +162,12 @@ async function playScenario(id: string) {
   const page = await api(`/api/guest/${g1.token}`);
   assert.equal(page.guestName, "Guest 1");
   assert.ok(!JSON.stringify(page).includes(scenario.resolution.revealScript), "no spoilers on the guest page");
-  assert.ok(page.joinLink?.startsWith("https://wa.me/972500000000"));
+  assert.ok(!JSON.stringify(page).includes(g2.token), "no other guest's data on the page");
 
   const screen = listen("role=screen");
   const guestStream = listen(`role=guest&token=${g1.token}`);
   await wait(300);
+  assert.ok((await api("/api/state")).online.includes(g1.token), "host sees the guest's page is open");
 
   await api("/api/host/start", {});
   state = await api("/api/state");
@@ -210,6 +206,7 @@ async function playScenario(id: string) {
   const delivered = state.guests.reduce((n: number, g: any) => n + g.inbox.filter((m: any) => m.kind === "buzz").length, 0);
   assert.ok(delivered >= buzzCount, `private clues delivered (${delivered}/${buzzCount})`);
   assert.ok(guestStream.messages.some((m) => m.type === "inbox" && m.payload.kind === "reveal"), "guest page received the reveal live");
+  if (buzzCount) assert.ok(screen.messages.some((m) => m.type === "nudge"), "the TV nudges guests who got a secret message");
 
   // The screen never saw phone numbers
   assert.ok(!JSON.stringify(screen.messages).includes(g2.phone), "no phone numbers on the TV stream");
@@ -218,7 +215,7 @@ async function playScenario(id: string) {
 
   const errors = state.activity.filter((a: any) => a.level === "error");
   assert.equal(errors.length, 0, `no errors in the activity feed: ${JSON.stringify(errors)}`);
-  console.log(`  ✓ setup, join, briefings, ${scenario.timeline.length} events, wildcard, reveal (${murdererName})`);
+  console.log(`  ✓ setup, invites, join codes, briefings, ${scenario.timeline.length} events, wildcard, reveal (${murdererName})`);
   return state.sessionId as string;
 }
 
