@@ -1,118 +1,215 @@
-import { randomUUID } from "crypto";
-import type { GameState, GameStatus, GuestAssignment, SSEMessage } from "../types";
+import fs from "fs";
+import path from "path";
+import { randomUUID, randomBytes } from "crypto";
 import type { ServerResponse } from "http";
+import type {
+  ActivityEntry, GameState, GameStatus, GuestAssignment, InboxMessage, ScreenEvent, SSEMessage, SSERole,
+} from "../types";
+import { samePhone } from "./phone";
 
-type SSEClient = { id: string; res: ServerResponse; role: "host" | "screen" };
+type SSEClient = { id: string; res: ServerResponse; role: SSERole; token?: string };
+
+const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
+const STATE_FILE = path.join(DATA_DIR, "state.json");
+const MAX_ACTIVITY = 300;
+
+export function newGuestToken(): string {
+  return randomBytes(4).toString("hex");
+}
 
 class StateManager {
   private state: GameState | null = null;
   private clients: SSEClient[] = [];
 
-  createSession(
-    scenarioId: string,
-    guests: GuestAssignment[],
-    hostPhone?: string
-  ): GameState {
+  constructor() {
+    this.load();
+  }
+
+  // ── Persistence ──────────────────────────────────────────────────────────
+  private load(): void {
+    try {
+      if (!fs.existsSync(STATE_FILE)) return;
+      this.state = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8")) as GameState;
+      console.log(`[State] Restored session ${this.state.sessionId} (${this.state.status}) from ${STATE_FILE}`);
+    } catch (err) {
+      console.error(`[State] Could not read ${STATE_FILE}, starting fresh:`, err);
+      this.state = null;
+    }
+  }
+
+  private save(): void {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      if (!this.state) {
+        if (fs.existsSync(STATE_FILE)) fs.renameSync(STATE_FILE, `${STATE_FILE}.${Date.now()}.bak`);
+        return;
+      }
+      // Write-then-rename so a crash mid-write never leaves a corrupt file
+      const tmp = `${STATE_FILE}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2));
+      fs.renameSync(tmp, STATE_FILE);
+    } catch (err) {
+      console.error("[State] Failed to save state:", err);
+    }
+  }
+
+  /** Persist and push the new state to every viewer. Call after any mutation. */
+  commit(): void {
+    this.save();
+    this.pushState();
+  }
+
+  // ── Session lifecycle ────────────────────────────────────────────────────
+  createSession(scenarioId: string, guests: GuestAssignment[], hostPhone?: string): GameState {
     this.state = {
       sessionId: randomUUID(),
       scenarioId,
-      status: "idle",
+      status: "setup",
+      createdAt: new Date().toISOString(),
+      pausedMs: 0,
       currentEventIndex: -1,
+      autoAdvance: false,
       guests,
       completedEventIds: [],
       wildcardCount: 0,
+      wildcardPool: [],
       hostPhone,
+      activity: [],
     };
-    this.broadcast("state", this.state);
+    this.log({ level: "info", kind: "system", title: "Night set up", detail: `${guests.length} guests` });
     return this.state;
+  }
+
+  clearSession(): void {
+    this.state = null;
+    this.commit();
+    this.emit("screen", "screen_update", null);
   }
 
   getState(): GameState | null {
     return this.state;
   }
 
-  setStatus(status: GameStatus): void {
+  requireState(): GameState {
     if (!this.state) throw new Error("No active session");
-    if (status === "paused") this.state.pausedAt = new Date();
-    if (status === "active" && !this.state.startedAt)
-      this.state.startedAt = new Date();
-    this.state.status = status;
-    this.broadcast("state", this.state);
+    return this.state;
+  }
+
+  setStatus(status: GameStatus): void {
+    const s = this.requireState();
+    const now = Date.now();
+    if (status === "paused" && s.status !== "paused") s.pausedAt = new Date(now).toISOString();
+    if (status !== "paused" && s.status === "paused" && s.pausedAt) {
+      s.pausedMs += now - new Date(s.pausedAt).getTime();
+      s.pausedAt = undefined;
+    }
+    if (status === "active" && !s.startedAt) s.startedAt = new Date(now).toISOString();
+    s.status = status;
+    this.commit();
+  }
+
+  /** Milliseconds the night has been running, not counting pauses. */
+  elapsedMs(): number {
+    const s = this.state;
+    if (!s?.startedAt) return 0;
+    const end = s.status === "paused" && s.pausedAt ? new Date(s.pausedAt).getTime() : Date.now();
+    return Math.max(0, end - new Date(s.startedAt).getTime() - s.pausedMs);
   }
 
   advanceEvent(): number {
-    if (!this.state) throw new Error("No active session");
-    this.state.currentEventIndex++;
-    this.broadcast("state", this.state);
-    return this.state.currentEventIndex;
+    const s = this.requireState();
+    s.currentEventIndex++;
+    s.currentEventElapsedMs = this.elapsedMs();
+    this.commit();
+    return s.currentEventIndex;
   }
 
   markEventCompleted(eventId: string): void {
-    if (!this.state) throw new Error("No active session");
-    if (!this.state.completedEventIds.includes(eventId)) {
-      this.state.completedEventIds.push(eventId);
-    }
+    const s = this.requireState();
+    if (!s.completedEventIds.includes(eventId)) s.completedEventIds.push(eventId);
+    this.commit();
   }
 
-  incrementWildcard(): void {
-    if (!this.state) throw new Error("No active session");
-    this.state.wildcardCount++;
+  setScreen(event: ScreenEvent): void {
+    const s = this.requireState();
+    s.lastScreenEvent = event;
+    this.save();
+    this.emit("screen", "screen_update", event);
   }
 
-  updateGuestOnboarding(phone: string, consentGiven: boolean): void {
+  // ── Guests ───────────────────────────────────────────────────────────────
+  findGuestByPhone(phone: string): GuestAssignment | undefined {
+    return this.state?.guests.find((g) => samePhone(g.phone, phone));
+  }
+
+  findGuestByToken(token: string): GuestAssignment | undefined {
+    return this.state?.guests.find((g) => g.token === token);
+  }
+
+  addInbox(guest: GuestAssignment, msg: Omit<InboxMessage, "at">): void {
+    const entry: InboxMessage = { at: new Date().toISOString(), ...msg };
+    guest.inbox.push(entry);
+    this.save();
+    this.emitToGuest(guest.token, "inbox", entry);
+  }
+
+  // ── Host activity feed ───────────────────────────────────────────────────
+  log(entry: Omit<ActivityEntry, "at">): void {
+    const full: ActivityEntry = { at: new Date().toISOString(), ...entry };
+    const tag = entry.level === "error" ? "✖" : entry.level === "warn" ? "!" : "·";
+    console.log(`[${entry.kind}] ${tag} ${entry.title}${entry.detail ? ` — ${entry.detail}` : ""}`);
     if (!this.state) return;
-    const guest = this.state.guests.find((g) => g.phone === phone);
-    if (guest) {
-      guest.consentGiven = consentGiven;
-      if (consentGiven) guest.onboarded = true;
-      this.broadcast("state", this.state);
-    }
+    this.state.activity.push(full);
+    if (this.state.activity.length > MAX_ACTIVITY) this.state.activity.splice(0, this.state.activity.length - MAX_ACTIVITY);
+    this.save();
+    this.emit("host", "activity", full);
   }
 
-  registerSSEClient(res: ServerResponse, role: "host" | "screen"): string {
-    const id = randomUUID();
-    this.clients.push({ id, res, role });
-    // Send current state immediately on connect
-    this.sendToClient({ id, res, role }, "state", this.state);
-    return id;
+  // ── SSE ──────────────────────────────────────────────────────────────────
+  registerSSEClient(res: ServerResponse, role: SSERole, token?: string): string {
+    const client: SSEClient = { id: randomUUID(), res, role, token };
+    this.clients.push(client);
+    // Bring the new viewer up to date immediately
+    this.write(client, "state", this.viewFor(client));
+    if (role === "screen" && this.state?.lastScreenEvent && this.state.status !== "setup") {
+      this.write(client, "screen_update", this.state.lastScreenEvent);
+    }
+    return client.id;
   }
 
   removeSSEClient(id: string): void {
     this.clients = this.clients.filter((c) => c.id !== id);
   }
 
-  broadcast(type: SSEMessage["type"], payload: unknown): void {
-    const msg = this.formatSSE({ type, payload, timestamp: new Date().toISOString() });
-    for (const client of this.clients) {
-      try {
-        client.res.write(msg);
-      } catch {
-        this.removeSSEClient(client.id);
-      }
+  emit(role: SSERole, type: SSEMessage["type"], payload: unknown): void {
+    for (const client of this.clients.filter((c) => c.role === role)) this.write(client, type, payload);
+  }
+
+  emitToGuest(token: string, type: SSEMessage["type"], payload: unknown): void {
+    for (const client of this.clients.filter((c) => c.role === "guest" && c.token === token)) {
+      this.write(client, type, payload);
     }
   }
 
-  broadcastToRole(role: "host" | "screen", type: SSEMessage["type"], payload: unknown): void {
-    const msg = this.formatSSE({ type, payload, timestamp: new Date().toISOString() });
-    for (const client of this.clients.filter((c) => c.role === role)) {
-      try {
-        client.res.write(msg);
-      } catch {
-        this.removeSSEClient(client.id);
-      }
-    }
+  private pushState(): void {
+    for (const client of this.clients) this.write(client, "state", this.viewFor(client));
   }
 
-  private sendToClient(client: SSEClient, type: SSEMessage["type"], payload: unknown): void {
+  /** Each role sees only what it should: phones and secrets stay on the host. */
+  private viewFor(client: SSEClient): unknown {
+    const s = this.state;
+    if (client.role === "host") return s;
+    if (client.role === "screen") return s ? { status: s.status, scenarioId: s.scenarioId } : null;
+    const guest = client.token ? this.findGuestByToken(client.token) : undefined;
+    return s && guest ? { status: s.status, guestName: guest.guestName } : null;
+  }
+
+  private write(client: SSEClient, type: SSEMessage["type"], payload: unknown): void {
     try {
-      client.res.write(this.formatSSE({ type, payload, timestamp: new Date().toISOString() }));
+      client.res.write(`data: ${JSON.stringify({ type, payload, timestamp: new Date().toISOString() })}\n\n`);
     } catch {
       this.removeSSEClient(client.id);
     }
-  }
-
-  private formatSSE(msg: SSEMessage): string {
-    return `data: ${JSON.stringify(msg)}\n\n`;
   }
 }
 

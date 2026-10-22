@@ -1,26 +1,27 @@
 import type { IncomingMessage, ServerResponse } from "http";
+import type { SSERole } from "../types";
 import { stateManager } from "../services/state";
 
-export function handleSSE(req: IncomingMessage, res: ServerResponse, role: "host" | "screen"): void {
+export function handleSSE(req: IncomingMessage, res: ServerResponse, role: SSERole, token?: string): void {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
     Connection: "keep-alive",
-    "Access-Control-Allow-Origin": "*",
     "X-Accel-Buffering": "no",
   });
-  res.flushHeaders();
+  // Tell the browser to reconnect quickly if the connection drops
+  res.write("retry: 2000\n\n");
 
-  const clientId = stateManager.registerSSEClient(res, role);
+  const clientId = stateManager.registerSSEClient(res, role, token);
 
-  // Heartbeat every 25s to keep connection alive through proxies
+  // Heartbeat keeps the connection alive through proxies and tunnels
   const heartbeat = setInterval(() => {
     try {
       res.write(": heartbeat\n\n");
     } catch {
       cleanup();
     }
-  }, 25000);
+  }, 20000);
 
   function cleanup() {
     clearInterval(heartbeat);

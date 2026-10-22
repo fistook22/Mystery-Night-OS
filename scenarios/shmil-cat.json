@@ -197,6 +197,7 @@
       "id": "evt-07-reveal",
       "order": 7,
       "label": "החשיפה הגדולה",
+      "isReveal": true,
       "channels": ["screen", "whatsapp"],
       "screenEvent": {
         "type": "announcement",

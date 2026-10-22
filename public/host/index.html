@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mystery Night OS — Host Dashboard</title>
+  <title>Mystery Night OS — Host</title>
   <style>
     :root {
       --bg: #0a0a0f;
@@ -14,14 +14,16 @@
       --accent2: #f4a261;
       --gold: #ffd60a;
       --text: #e8e8f0;
-      --text-dim: #7a7a9a;
+      --text-dim: #8a8aa8;
       --green: #2ec4b6;
       --red: #e63946;
+      --purple: #b48fdc;
       --radius: 8px;
       --font: 'SF Mono', 'Fira Mono', 'Consolas', monospace;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
 
     body {
       background: var(--bg);
@@ -31,81 +33,46 @@
       min-height: 100vh;
     }
 
+    a { color: var(--accent2); }
+    button { font-family: var(--font); }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+
     /* ── Header ── */
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
       padding: 12px 20px;
       border-bottom: 1px solid var(--border);
       background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 10;
     }
+    .logo { font-size: 15px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+    .header-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .header-link { font-size: 11px; color: var(--text-dim); text-decoration: none; border: 1px solid var(--border); padding: 4px 10px; border-radius: 20px; }
+    .header-link:hover { color: var(--text); border-color: var(--text-dim); }
 
-    .logo {
-      font-size: 15px;
-      letter-spacing: 3px;
-      text-transform: uppercase;
-      color: var(--accent);
-      font-weight: 700;
-    }
+    .status-pill { padding: 4px 12px; border-radius: 20px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; font-weight: 700; }
+    .status-pill.none, .status-pill.setup { background: #2a2a40; color: var(--text-dim); }
+    .status-pill.active { background: #0f2a28; color: var(--green); border: 1px solid var(--green); }
+    .status-pill.paused { background: #3a2a10; color: var(--accent2); border: 1px solid var(--accent2); }
+    .status-pill.ended  { background: #3a1a1a; color: var(--red); border: 1px solid var(--red); }
+    .elapsed { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
-    .status-pill {
-      padding: 4px 12px;
-      border-radius: 20px;
-      font-size: 11px;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-      font-weight: 700;
-    }
-    .status-pill.idle     { background: #2a2a40; color: var(--text-dim); }
-    .status-pill.active   { background: #1a3a1a; color: var(--green); border: 1px solid var(--green); }
-    .status-pill.paused   { background: #3a2a10; color: var(--accent2); border: 1px solid var(--accent2); }
-    .status-pill.ended    { background: #3a1a1a; color: var(--red); border: 1px solid var(--red); }
+    /* ── Setup ── */
+    #setup-view { max-width: 980px; margin: 0 auto; padding: 28px 20px 80px; display: flex; flex-direction: column; gap: 22px; }
+    .step { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .step h2 { font-size: 14px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); display: flex; gap: 10px; align-items: baseline; }
+    .step h2 .num { color: var(--text-dim); }
+    .step p.hint { color: var(--text-dim); line-height: 1.6; font-size: 12px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 200px; }
 
-    /* ── Main layout ── */
-    main {
-      display: grid;
-      grid-template-columns: 340px 1fr;
-      grid-template-rows: auto 1fr;
-      gap: 0;
-      height: calc(100vh - 49px);
-    }
-
-    /* ── Setup Panel (shown before start) ── */
-    #setup-panel {
-      grid-column: 1 / -1;
-      padding: 32px;
-      max-width: 720px;
-      margin: 0 auto;
-      width: 100%;
-    }
-
-    #setup-panel h2 {
-      font-size: 20px;
-      margin-bottom: 8px;
-      color: var(--accent);
-      letter-spacing: 2px;
-      text-transform: uppercase;
-    }
-
-    #setup-panel p {
-      color: var(--text-dim);
-      margin-bottom: 24px;
-      line-height: 1.6;
-    }
-
-    .form-group {
-      margin-bottom: 20px;
-    }
-
-    label {
-      display: block;
-      font-size: 11px;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-      color: var(--text-dim);
-      margin-bottom: 6px;
-    }
+    label { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); }
 
     select, input {
       width: 100%;
@@ -116,855 +83,705 @@
       border-radius: var(--radius);
       font-family: var(--font);
       font-size: 13px;
-      outline: none;
-      transition: border-color 0.2s;
     }
+    select:focus, input:focus { border-color: var(--accent); outline: none; }
 
-    select:focus, input:focus {
-      border-color: var(--accent);
-    }
+    .scenario-summary { color: var(--text-dim); font-size: 12px; line-height: 1.6; }
 
-    .guest-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
+    .guest-list { display: flex; flex-direction: column; gap: 8px; }
+    .guest-row { display: grid; grid-template-columns: 1fr 1.3fr 1fr auto; gap: 8px; align-items: center; }
+    @media (max-width: 720px) { .guest-row { grid-template-columns: 1fr 1fr; } }
 
-    .guest-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr 1fr auto;
-      gap: 8px;
-      align-items: center;
-    }
-
-    .guest-row input, .guest-row select {
-      font-size: 12px;
-    }
-
-    .btn-remove {
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--text-dim);
-      padding: 8px 10px;
-      border-radius: var(--radius);
-      cursor: pointer;
-      font-size: 14px;
-      transition: all 0.2s;
-    }
-    .btn-remove:hover { border-color: var(--red); color: var(--red); }
-
-    .btn-add-guest {
-      background: transparent;
-      border: 1px dashed var(--border);
-      color: var(--text-dim);
-      padding: 10px;
-      border-radius: var(--radius);
-      cursor: pointer;
-      font-family: var(--font);
-      font-size: 12px;
-      width: 100%;
-      transition: all 0.2s;
-      margin-top: 8px;
-    }
-    .btn-add-guest:hover { border-color: var(--accent); color: var(--accent); }
-
-    .btn-primary {
-      background: var(--accent);
-      color: white;
-      border: none;
-      padding: 14px 28px;
-      border-radius: var(--radius);
-      font-family: var(--font);
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-    .btn-primary:hover { background: #ff4757; }
-    .btn-primary:disabled { background: var(--border); color: var(--text-dim); cursor: not-allowed; }
-
-    /* ── Live Panel ── */
-    #live-panel {
-      display: none;
-      grid-column: 1 / -1;
-      grid-template-columns: 300px 1fr;
-      height: 100%;
-    }
-
-    #live-panel.visible { display: grid; }
-
-    /* ── Left sidebar ── */
-    .sidebar {
-      background: var(--surface);
-      border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-
-    .sidebar-section {
-      padding: 16px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    .sidebar-section h3 {
-      font-size: 10px;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      color: var(--text-dim);
-      margin-bottom: 12px;
-    }
-
-    /* Controls */
-    .controls {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .btn-control {
+    .btn {
       background: var(--surface2);
       border: 1px solid var(--border);
       color: var(--text);
-      padding: 10px;
+      padding: 9px 14px;
       border-radius: var(--radius);
-      font-family: var(--font);
-      font-size: 11px;
-      letter-spacing: 1px;
-      text-transform: uppercase;
+      font-size: 12px;
       cursor: pointer;
-      transition: all 0.15s;
-      text-align: center;
+      white-space: nowrap;
     }
+    .btn:hover { border-color: var(--text-dim); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn.small { padding: 5px 9px; font-size: 11px; }
+    .btn.dashed { border-style: dashed; color: var(--text-dim); width: 100%; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; letter-spacing: 1px; }
+    .btn.primary:hover { background: #ff4757; }
+    .btn.big { padding: 16px 32px; font-size: 15px; letter-spacing: 2px; text-transform: uppercase; }
+    .btn.danger { color: var(--red); border-color: #5a2030; }
+    .btn.danger.armed { background: var(--red); color: #fff; }
 
-    .btn-next {
-      grid-column: 1 / -1;
-      background: var(--accent);
-      border-color: var(--accent);
-      color: white;
-      font-size: 13px;
-      padding: 14px;
-    }
+    /* Guest status table */
+    .status-table { width: 100%; border-collapse: collapse; }
+    .status-table th { text-align: left; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); font-weight: 400; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .status-table td { padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .table-wrap { overflow-x: auto; }
+    .guest-name { font-size: 13px; }
+    .guest-char { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+    .guest-error { font-size: 11px; color: var(--red); margin-top: 6px; max-width: 420px; line-height: 1.5; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    .chip { display: inline-block; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
+    .chip.ok { color: var(--green); }
+    .chip.warn { color: var(--accent2); }
+    .chip.bad { color: var(--red); }
+    .chip.dim { color: var(--text-dim); }
+
+    /* Pre-flight */
+    .checks { display: flex; flex-direction: column; gap: 2px; }
+    .check-group { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-dim); margin: 10px 0 4px; }
+    .check { display: grid; grid-template-columns: 22px 200px 1fr; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); align-items: baseline; }
+    @media (max-width: 720px) { .check { grid-template-columns: 22px 1fr; } .check .detail { grid-column: 2; } }
+    .check .icon { font-weight: 700; }
+    .check.ok .icon { color: var(--green); }
+    .check.warn .icon { color: var(--accent2); }
+    .check.fail .icon { color: var(--red); }
+    .check .detail { color: var(--text-dim); line-height: 1.5; font-size: 12px; }
+
+    .start-bar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+
+    /* ── Live ── */
+    #live-view { display: grid; grid-template-columns: 320px 1fr; height: calc(100vh - 53px); }
+    @media (max-width: 860px) { #live-view { grid-template-columns: 1fr; height: auto; } }
+
+    .sidebar { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; }
+    .sidebar-section { padding: 16px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .sidebar-section h3 { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-dim); }
+
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn-next { grid-column: 1 / -1; background: var(--accent); border-color: var(--accent); color: #fff; font-size: 14px; padding: 16px; font-weight: 700; letter-spacing: 1px; }
     .btn-next:hover { background: #ff4757; }
-    .btn-next:disabled { background: var(--border); border-color: var(--border); color: var(--text-dim); cursor: not-allowed; }
+    .btn-wildcard { color: var(--purple); border-color: #6a3fa0; background: #1e1430; }
+    .btn-pause.paused { color: var(--green); border-color: var(--green); }
 
-    .btn-wildcard {
-      background: #2a1a3a;
-      border-color: #6a3fa0;
-      color: #b48fdc;
-    }
-    .btn-wildcard:hover { border-color: #b48fdc; }
+    .toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+    .toggle input { width: auto; }
 
-    .btn-pause { }
-    .btn-pause:hover { border-color: var(--accent2); color: var(--accent2); }
-    .btn-pause.paused { border-color: var(--green); color: var(--green); }
-
-    /* Timeline */
-    .timeline-list {
-      flex: 1;
-      overflow-y: auto;
-      padding: 8px 0;
-    }
-
-    .timeline-item {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 16px;
-      cursor: default;
-      transition: background 0.15s;
-    }
-
+    .timeline-list { display: flex; flex-direction: column; }
+    .timeline-item { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-radius: 4px; }
     .timeline-item.completed { opacity: 0.45; }
     .timeline-item.current { background: #1a1a30; }
-    .timeline-item.upcoming { opacity: 0.6; }
+    .timeline-item.upcoming { opacity: 0.7; }
+    .tl-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--border); }
+    .completed .tl-dot { background: var(--text-dim); }
+    .current .tl-dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+    .tl-label { font-size: 12px; line-height: 1.3; flex: 1; }
+    .tl-meta { font-size: 10px; color: var(--text-dim); white-space: nowrap; }
 
-    .tl-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-    .completed .tl-dot  { background: var(--text-dim); }
-    .current .tl-dot    { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
-    .upcoming .tl-dot   { background: var(--border); }
+    .guest-mini { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; background: var(--surface2); border-radius: var(--radius); border: 1px solid var(--border); }
+    .guest-mini.has-error { border-color: #5a2030; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); flex-shrink: 0; }
+    .dot.ok { background: var(--green); }
+    .dot.warn { background: var(--accent2); }
+    .dot.bad { background: var(--red); }
 
-    .tl-label {
-      font-size: 11px;
-      line-height: 1.3;
-    }
+    .main-content { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+    .progress-bar-wrap { height: 3px; background: var(--border); }
+    .progress-bar-fill { height: 100%; background: var(--accent); transition: width 0.5s ease; width: 0; }
 
-    .tl-index {
-      font-size: 10px;
-      color: var(--text-dim);
-      margin-left: auto;
-    }
+    .current-event-banner { padding: 18px 20px; border-bottom: 1px solid var(--border); background: #0f0f1a; display: flex; flex-direction: column; gap: 6px; }
+    .current-event-banner .label { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-dim); }
+    .current-event-banner .title { font-size: 18px; }
+    .current-event-banner .meta { font-size: 12px; color: var(--text-dim); }
+    .current-event-banner .next { font-size: 12px; color: var(--accent2); }
 
-    /* Guest list sidebar */
-    .guest-status-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
+    .feed-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .feed-header h3 { font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-dim); }
+    .feed { flex: 1; overflow-y: auto; padding: 14px 20px; display: flex; flex-direction: column-reverse; gap: 8px; }
+    .log-entry { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 10px 12px; background: var(--surface); border-radius: var(--radius); border: 1px solid var(--border); }
+    .log-entry.warn { border-color: #5a4020; }
+    .log-entry.error { border-color: #6a2030; background: #1a0e14; }
+    .log-time { font-size: 10px; color: var(--text-dim); padding-top: 2px; font-variant-numeric: tabular-nums; }
+    .log-type { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 3px; color: var(--text-dim); }
+    .log-type.screen { color: var(--accent); }
+    .log-type.buzz { color: var(--accent2); }
+    .log-type.call { color: var(--green); }
+    .log-type.inbound { color: var(--gold); }
+    .log-type.wildcard { color: var(--purple); }
+    .log-entry.error .log-type { color: var(--red); }
+    .log-title { font-size: 13px; }
+    .log-detail { font-size: 11px; color: var(--text-dim); line-height: 1.5; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-    .guest-status-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 6px 10px;
-      background: var(--surface2);
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-    }
+    /* Ended */
+    .ended-box { padding: 40px 20px; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; }
 
-    .guest-name { font-size: 12px; }
-    .guest-char { font-size: 10px; color: var(--text-dim); }
-    .consent-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--border);
-    }
-    .consent-dot.yes { background: var(--green); }
+    /* PIN gate */
+    #pin-gate { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 50; }
+    #pin-gate form { display: flex; flex-direction: column; gap: 12px; width: 280px; }
 
-    /* ── Main content area ── */
-    .main-content {
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-
-    /* Progress bar */
-    .progress-bar-wrap {
-      height: 3px;
-      background: var(--border);
-    }
-    .progress-bar-fill {
-      height: 100%;
-      background: var(--accent);
-      transition: width 0.5s ease;
-    }
-
-    /* Event log */
-    .event-log-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 20px;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
-    }
-
-    .event-log-header h3 {
-      font-size: 10px;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      color: var(--text-dim);
-    }
-
-    .event-log {
-      flex: 1;
-      overflow-y: auto;
-      padding: 16px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .log-entry {
-      display: grid;
-      grid-template-columns: 60px 1fr;
-      gap: 12px;
-      padding: 12px;
-      background: var(--surface);
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      animation: fadeIn 0.3s ease;
-    }
-
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(6px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-
-    .log-time { font-size: 10px; color: var(--text-dim); padding-top: 2px; }
-
-    .log-body { }
-    .log-type {
-      font-size: 10px;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-      margin-bottom: 4px;
-    }
-    .log-type.screen  { color: var(--accent); }
-    .log-type.buzz    { color: var(--accent2); }
-    .log-type.call    { color: var(--green); }
-    .log-type.state   { color: var(--text-dim); }
-    .log-type.wildcard { color: #b48fdc; }
-
-    .log-title { font-size: 13px; margin-bottom: 3px; }
-    .log-detail { font-size: 11px; color: var(--text-dim); line-height: 1.5; }
-
-    /* Current event banner */
-    .current-event-banner {
-      padding: 16px 20px;
-      border-bottom: 1px solid var(--border);
-      background: #0f0f1a;
-    }
-
-    .current-event-banner .label {
-      font-size: 10px;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      color: var(--text-dim);
-      margin-bottom: 6px;
-    }
-
-    .current-event-banner .title {
-      font-size: 16px;
-      color: var(--text);
-    }
-
-    .current-event-banner .meta {
-      font-size: 11px;
-      color: var(--text-dim);
-      margin-top: 4px;
-    }
-
-    /* Scenario info */
-    .scenario-badge {
-      font-size: 11px;
-      color: var(--text-dim);
-    }
-
-    .scenario-badge strong {
-      color: var(--text);
-    }
-
-    /* Notification toast */
-    #toast {
-      position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background: var(--surface2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 12px 16px;
-      font-size: 12px;
-      max-width: 300px;
-      opacity: 0;
-      transform: translateY(8px);
-      transition: all 0.25s ease;
-      pointer-events: none;
-      z-index: 100;
-    }
-    #toast.show {
-      opacity: 1;
-      transform: translateY(0);
-    }
+    #toast { position: fixed; bottom: 24px; right: 24px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; font-size: 12px; max-width: 380px; opacity: 0; transform: translateY(8px); transition: all 0.25s ease; pointer-events: none; z-index: 100; white-space: pre-line; line-height: 1.5; }
+    #toast.show { opacity: 1; transform: none; }
     #toast.success { border-color: var(--green); }
-    #toast.error   { border-color: var(--red); }
+    #toast.error { border-color: var(--red); }
 
-    /* Scrollbar */
-    ::-webkit-scrollbar { width: 4px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
-
-    .elapsed {
-      font-size: 11px;
-      color: var(--text-dim);
-      font-variant-numeric: tabular-nums;
-    }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
   </style>
 </head>
 <body>
 
 <header>
   <div class="logo">Mystery Night OS</div>
-  <div style="display:flex;align-items:center;gap:16px;">
-    <span class="elapsed" id="elapsed">00:00</span>
-    <span class="status-pill idle" id="status-badge">IDLE</span>
+  <div class="header-right">
+    <span class="elapsed" id="scenario-name"></span>
+    <span class="elapsed" id="elapsed" hidden>00:00</span>
+    <a class="header-link" href="/screen" target="_blank" rel="noopener">Open TV screen ↗</a>
+    <span class="status-pill none" id="status-badge">No night</span>
   </div>
 </header>
 
-<!-- Setup Panel -->
-<main>
-  <section id="setup-panel">
-    <h2>New Session</h2>
-    <p>Configure your mystery evening below. Guests will receive WhatsApp onboarding once you press Start.</p>
+<div id="pin-gate" hidden>
+  <form id="pin-form">
+    <div class="logo">Host PIN</div>
+    <input type="password" id="pin-input" inputmode="numeric" autocomplete="current-password" placeholder="Enter PIN" />
+    <button class="btn primary" type="submit">Unlock</button>
+  </form>
+</div>
 
-    <div class="form-group">
-      <label>Scenario</label>
-      <select id="scenario-select">
-        <option value="">Loading scenarios…</option>
-      </select>
+<!-- ══════════════ SETUP ══════════════ -->
+<section id="setup-view" hidden>
+  <div class="step">
+    <h2><span class="num">1</span> The night</h2>
+    <div class="row">
+      <div class="field">
+        <label for="scenario-select">Scenario</label>
+        <select id="scenario-select"><option value="">Loading…</option></select>
+      </div>
+      <div class="field">
+        <label for="host-phone">Your phone (for a test message)</label>
+        <input type="tel" id="host-phone" placeholder="050-1234567" />
+      </div>
     </div>
+    <div class="scenario-summary" id="scenario-summary"></div>
+  </div>
 
-    <div class="form-group">
-      <label>Host Phone (for updates)</label>
-      <input type="tel" id="host-phone" placeholder="+972501234567" />
+  <div class="step">
+    <h2><span class="num">2</span> Guests</h2>
+    <p class="hint">Give each friend a character. Phone numbers can be typed any way (050…, +972…).</p>
+    <div class="guest-list" id="guest-list"></div>
+    <button class="btn dashed" id="btn-add-guest" type="button">+ Add guest</button>
+    <div class="row">
+      <button class="btn primary" id="btn-save-guests" type="button">Save guest list</button>
+      <span class="hint" id="save-hint" style="color:var(--text-dim);font-size:12px"></span>
     </div>
+  </div>
 
-    <div class="form-group">
-      <label>Guests</label>
-      <div class="guest-list" id="guest-list"></div>
-      <button class="btn-add-guest" id="btn-add-guest">+ Add Guest</button>
+  <div class="step" id="step-invite" hidden>
+    <h2><span class="num">3</span> Invite &amp; brief</h2>
+    <p class="hint" id="invite-hint"></p>
+    <div class="row">
+      <button class="btn" id="btn-copy-all" type="button">Copy all invites</button>
+      <button class="btn" id="btn-send-invites" type="button">Send invites by WhatsApp</button>
+      <button class="btn" id="btn-send-briefs" type="button">Send character files</button>
     </div>
-
-    <div style="display:flex;gap:12px;align-items:center;margin-top:8px;">
-      <button class="btn-primary" id="btn-start">START EVENING</button>
-      <span style="font-size:11px;color:var(--text-dim)">
-        Pressing Start fires the first event on the main screen and activates the timeline.
-      </span>
+    <div class="table-wrap">
+      <table class="status-table">
+        <thead><tr><th>Guest</th><th>Invite</th><th>Character file</th><th>WhatsApp</th><th></th></tr></thead>
+        <tbody id="guest-status"></tbody>
+      </table>
     </div>
-  </section>
+  </div>
 
-  <!-- Live Panel -->
-  <div id="live-panel">
-    <!-- Sidebar -->
-    <aside class="sidebar">
-      <!-- Controls -->
-      <div class="sidebar-section">
-        <h3>Controls</h3>
-        <div class="controls">
-          <button class="btn-control btn-next" id="btn-next">▶ NEXT EVENT</button>
-          <button class="btn-control btn-pause" id="btn-pause">⏸ PAUSE</button>
-          <button class="btn-control btn-wildcard" id="btn-wildcard">⚡ WILDCARD</button>
-        </div>
+  <div class="step" id="step-preflight" hidden>
+    <h2><span class="num">4</span> Pre-flight check</h2>
+    <p class="hint">Run this the afternoon before, and again 30 minutes before guests arrive.</p>
+    <div class="row">
+      <button class="btn" id="btn-preflight" type="button">Run checks</button>
+      <button class="btn" id="btn-test-message" type="button">Send me a test WhatsApp</button>
+    </div>
+    <div class="checks" id="checks"></div>
+  </div>
+
+  <div class="step" id="step-start" hidden>
+    <div class="start-bar">
+      <div>
+        <h2>Ready?</h2>
+        <p class="hint">Start shows the first event on the TV. Open the TV screen first and click it once for full screen and sound.</p>
       </div>
-
-      <!-- Timeline -->
-      <div class="sidebar-section" style="flex:1;display:flex;flex-direction:column;overflow:hidden;padding-bottom:0;">
-        <h3>Timeline</h3>
-        <div class="timeline-list" id="timeline-list"></div>
-      </div>
-
-      <!-- Guests -->
-      <div class="sidebar-section">
-        <h3>Guests</h3>
-        <div class="guest-status-list" id="guest-status-list"></div>
-      </div>
-    </aside>
-
-    <!-- Main content -->
-    <div class="main-content">
-      <div class="progress-bar-wrap">
-        <div class="progress-bar-fill" id="progress-bar" style="width:0%"></div>
-      </div>
-
-      <div class="current-event-banner" id="current-event-banner">
-        <div class="label">Current Event</div>
-        <div class="title" id="current-event-title">—</div>
-        <div class="meta" id="current-event-meta"></div>
-      </div>
-
-      <div class="event-log-header">
-        <h3>Event Log</h3>
-        <span class="scenario-badge" id="scenario-badge"></span>
-      </div>
-
-      <div class="event-log" id="event-log">
-        <div class="log-entry">
-          <div class="log-time">—</div>
-          <div class="log-body">
-            <div class="log-type state">System</div>
-            <div class="log-title">Session active. Waiting for first event.</div>
-          </div>
-        </div>
+      <div class="row">
+        <button class="btn danger" id="btn-reset-setup" type="button">Discard this night</button>
+        <button class="btn primary big" id="btn-start" type="button">Start the night</button>
       </div>
     </div>
   </div>
-</main>
+</section>
 
-<div id="toast"></div>
+<!-- ══════════════ LIVE ══════════════ -->
+<div id="live-view" hidden>
+  <aside class="sidebar">
+    <div class="sidebar-section">
+      <h3>Controls</h3>
+      <div class="controls">
+        <button class="btn btn-next" id="btn-next" type="button">▶ NEXT EVENT</button>
+        <button class="btn btn-pause" id="btn-pause" type="button">⏸ Pause</button>
+        <button class="btn btn-wildcard" id="btn-wildcard" type="button">⚡ Wildcard</button>
+      </div>
+      <label class="toggle" for="auto-toggle"><input type="checkbox" id="auto-toggle" /> Auto-advance on the scenario's timings</label>
+    </div>
+    <div class="sidebar-section">
+      <h3>Timeline</h3>
+      <div class="timeline-list" id="timeline-list"></div>
+    </div>
+    <div class="sidebar-section">
+      <h3>Guests</h3>
+      <div id="guest-mini-list" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+    <div class="sidebar-section">
+      <button class="btn danger" id="btn-reset-live" type="button">End and discard this night</button>
+    </div>
+  </aside>
+
+  <div class="main-content">
+    <div class="progress-bar-wrap"><div class="progress-bar-fill" id="progress-bar"></div></div>
+    <div class="current-event-banner">
+      <div class="label">On the TV now</div>
+      <div class="title" id="current-event-title">—</div>
+      <div class="meta" id="current-event-meta"></div>
+      <div class="next" id="next-event"></div>
+    </div>
+    <div class="ended-box" id="ended-box" hidden>
+      <div class="logo">The case is closed</div>
+      <p class="hint" style="color:var(--text-dim)">The reveal is on the TV and every guest got the solution.</p>
+      <button class="btn" id="btn-new-night" type="button">Set up a new night</button>
+    </div>
+    <div class="feed-header"><h3>Activity</h3><span class="elapsed" id="feed-count"></span></div>
+    <div class="feed" id="feed"></div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 // ── State ──────────────────────────────────────────────────────────────────
-let gameState = null;
-let scenario = null;
-let startTime = null;
-let elapsedTimer = null;
-let isPaused = false;
+let config = null;
+let scenarios = [];
+let scenario = null;      // full scenario for the selected / running night
+let state = null;         // server state (null = no night)
+let draftGuests = [];     // the editable guest list in step 2
+let pin = '';
+try { pin = localStorage.getItem('mno-pin') || ''; } catch {}
+
+const $ = (id) => document.getElementById(id);
+
+function esc(str) {
+  return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-host-pin': pin },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { showPinGate(); throw new Error('Enter the host PIN'); }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+// Runs an action from a button, disabling it meanwhile and reporting errors
+async function act(button, fn, okMessage) {
+  if (button) button.disabled = true;
+  try {
+    const result = await fn();
+    if (okMessage) showToast(typeof okMessage === 'function' ? okMessage(result) : okMessage, 'success');
+    return result;
+  } catch (e) {
+    showToast(e.message, 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
 
 // ── Boot ───────────────────────────────────────────────────────────────────
 async function boot() {
-  await loadScenarios();
-  renderGuestList();
+  config = await fetch('/api/config').then(r => r.json());
+  if (config.pinRequired && !pin) { showPinGate(); return; }
+  try {
+    scenarios = await api('/api/scenarios');
+    state = await api('/api/state');
+  } catch { return; }
+  await loadScenario(state?.scenarioId || scenarios[0]?.id);
+  draftGuests = state ? state.guests.map(g => ({ guestName: g.guestName, characterId: g.characterId, phone: g.phone })) : defaultGuests();
+  if (state?.hostPhone) $('host-phone').value = state.hostPhone;
+  renderScenarioSelect();
+  renderGuestEditor();
+  render();
   connectSSE();
-  checkExistingState();
+  if (state) runPreflight();
 }
 
-async function checkExistingState() {
-  try {
-    const res = await fetch('/api/state');
-    const state = await res.json();
-    if (state && state.status && state.status !== 'idle') {
-      gameState = state;
-      switchToLivePanel();
-    }
-  } catch {}
+function showPinGate() {
+  $('pin-gate').hidden = false;
+  $('pin-input').focus();
 }
 
-// ── Scenarios ─────────────────────────────────────────────────────────────
-async function loadScenarios() {
-  try {
-    const res = await fetch('/api/scenarios');
-    const list = await res.json();
-    const sel = document.getElementById('scenario-select');
-    sel.innerHTML = list.map(s =>
-      `<option value="${s.id}">${s.title} (${s.genre}, ${s.minPlayers}–${s.maxPlayers} players)</option>`
-    ).join('');
-    if (list.length > 0) loadScenarioDetails(list[0].id);
-    sel.addEventListener('change', () => loadScenarioDetails(sel.value));
-  } catch (e) {
-    console.error('Failed to load scenarios:', e);
-  }
+$('pin-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  pin = $('pin-input').value.trim();
+  try { localStorage.setItem('mno-pin', pin); } catch {}
+  $('pin-gate').hidden = true;
+  boot();
+});
+
+async function loadScenario(id) {
+  if (!id) return;
+  scenario = await api(`/api/scenarios/${id}`);
 }
 
-async function loadScenarioDetails(id) {
-  // We use the scenario data embedded in timeline for display
+// ── Setup: scenario ────────────────────────────────────────────────────────
+function renderScenarioSelect() {
+  const sel = $('scenario-select');
+  sel.innerHTML = scenarios.map(s =>
+    `<option value="${esc(s.id)}" ${scenario?.id === s.id ? 'selected' : ''}>${esc(s.title)} · ${esc(s.genre)}</option>`
+  ).join('');
+  renderScenarioSummary();
 }
 
-// ── Guest list builder ─────────────────────────────────────────────────────
-const DEFAULT_CHARACTERS = [
-  { id: 'cfo', label: 'Dana Reeves (CFO)' },
-  { id: 'cto', label: 'Eli Stern (CTO)' },
-  { id: 'lawyer', label: 'Sophie Katz (Lawyer)' },
-  { id: 'assistant', label: 'Marco Vidal (Assistant)' },
-  { id: 'investor', label: 'Rachel Bloom (Investor)' },
-  { id: 'board_member', label: 'Thomas Vance (Board)' },
-  { id: 'pr_director', label: 'Noa Ben-David (PR)' },
-  { id: 'head_of_sales', label: 'Jake Peretz (Sales)' },
-];
+function renderScenarioSummary() {
+  if (!scenario) return;
+  $('scenario-summary').innerHTML =
+    `${scenario.minPlayers}–${scenario.maxPlayers} players · about ${scenario.durationMinutes} minutes · ${scenario.timeline.length} events<br>` +
+    `<span dir="rtl" style="display:block;margin-top:6px">${esc(scenario.synopsis)}</span>`;
+}
 
-let guests = [
-  { guestName: '', characterId: 'cfo', phone: '' },
-  { guestName: '', characterId: 'cto', phone: '' },
-  { guestName: '', characterId: 'lawyer', phone: '' },
-  { guestName: '', characterId: 'assistant', phone: '' },
-  { guestName: '', characterId: 'investor', phone: '' },
-  { guestName: '', characterId: 'board_member', phone: '' },
-];
+$('scenario-select').addEventListener('change', async (e) => {
+  await loadScenario(e.target.value);
+  // Characters differ per scenario, so reassign them in order, and drop
+  // untouched rows beyond what this scenario needs
+  const filled = draftGuests.filter(g => g.guestName.trim() || g.phone.trim());
+  const rows = Math.min(scenario.maxPlayers, Math.max(scenario.minPlayers, filled.length));
+  draftGuests = Array.from({ length: rows }, (_, i) => ({
+    guestName: filled[i]?.guestName ?? '', phone: filled[i]?.phone ?? '', characterId: scenario.characters[i]?.id ?? '',
+  }));
+  renderScenarioSummary();
+  renderGuestEditor();
+});
 
-function renderGuestList() {
-  const container = document.getElementById('guest-list');
-  container.innerHTML = guests.map((g, i) => `
+// ── Setup: guest editor ────────────────────────────────────────────────────
+function defaultGuests() {
+  const n = scenario ? scenario.minPlayers : 4;
+  return Array.from({ length: n }, (_, i) => ({ guestName: '', characterId: scenario?.characters[i]?.id ?? '', phone: '' }));
+}
+
+function renderGuestEditor() {
+  const chars = scenario?.characters ?? [];
+  $('guest-list').innerHTML = draftGuests.map((g, i) => `
     <div class="guest-row">
-      <input type="text" placeholder="Guest name" value="${g.guestName}"
-        oninput="guests[${i}].guestName = this.value" />
-      <select onchange="guests[${i}].characterId = this.value">
-        ${DEFAULT_CHARACTERS.map(c =>
-          `<option value="${c.id}" ${g.characterId === c.id ? 'selected' : ''}>${c.label}</option>`
-        ).join('')}
+      <input type="text" id="g-name-${i}" placeholder="Guest name" value="${esc(g.guestName)}" data-i="${i}" data-k="guestName" />
+      <select id="g-char-${i}" data-i="${i}" data-k="characterId" dir="rtl">
+        <option value="">Choose a character…</option>
+        ${chars.map(c => `<option value="${esc(c.id)}" ${g.characterId === c.id ? 'selected' : ''}>${esc(c.name)} — ${esc(c.role)}</option>`).join('')}
       </select>
-      <input type="tel" placeholder="+972501234567" value="${g.phone}"
-        oninput="guests[${i}].phone = this.value" />
-      <button class="btn-remove" onclick="removeGuest(${i})">✕</button>
-    </div>
-  `).join('');
+      <input type="tel" id="g-phone-${i}" placeholder="050-1234567" value="${esc(g.phone)}" data-i="${i}" data-k="phone" />
+      <button class="btn small" type="button" data-remove="${i}" aria-label="Remove guest">✕</button>
+    </div>`).join('');
+  const max = scenario?.maxPlayers ?? 8;
+  $('btn-add-guest').disabled = draftGuests.length >= max;
+  $('btn-add-guest').textContent = draftGuests.length >= max ? `This scenario has ${max} characters` : '+ Add guest';
 }
 
-function removeGuest(i) {
-  guests.splice(i, 1);
-  renderGuestList();
-}
-
-document.getElementById('btn-add-guest').addEventListener('click', () => {
-  const usedChars = guests.map(g => g.characterId);
-  const nextChar = DEFAULT_CHARACTERS.find(c => !usedChars.includes(c.id));
-  guests.push({ guestName: '', characterId: nextChar?.id ?? DEFAULT_CHARACTERS[0].id, phone: '' });
-  renderGuestList();
+$('guest-list').addEventListener('input', (e) => {
+  const { i, k } = e.target.dataset;
+  if (i !== undefined) draftGuests[i][k] = e.target.value;
+  $('save-hint').textContent = state ? 'Unsaved changes' : '';
 });
 
-// ── Start ──────────────────────────────────────────────────────────────────
-document.getElementById('btn-start').addEventListener('click', async () => {
-  const scenarioId = document.getElementById('scenario-select').value;
-  if (!scenarioId) { showToast('Select a scenario first', 'error'); return; }
-  if (guests.some(g => !g.guestName.trim())) { showToast('Enter all guest names', 'error'); return; }
+$('guest-list').addEventListener('click', (e) => {
+  const i = e.target.dataset.remove;
+  if (i === undefined) return;
+  draftGuests.splice(Number(i), 1);
+  renderGuestEditor();
+});
 
-  const btn = document.getElementById('btn-start');
-  btn.disabled = true;
-  btn.textContent = 'STARTING…';
+$('btn-add-guest').addEventListener('click', () => {
+  const used = draftGuests.map(g => g.characterId);
+  const free = scenario?.characters.find(c => !used.includes(c.id));
+  draftGuests.push({ guestName: '', characterId: free?.id ?? '', phone: '' });
+  renderGuestEditor();
+});
 
+$('btn-save-guests').addEventListener('click', (e) => act(e.target, async () => {
+  state = await api('/api/host/setup', { scenarioId: scenario.id, guests: draftGuests, hostPhone: $('host-phone').value });
+  draftGuests = state.guests.map(g => ({ guestName: g.guestName, characterId: g.characterId, phone: g.phone }));
+  $('save-hint').textContent = 'Saved';
+  renderGuestEditor();
+  render();
+  runPreflight();
+}, 'Guest list saved'));
+
+// ── Setup: invites & briefings ─────────────────────────────────────────────
+function guestPageUrl(token) {
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const base = config.publicUrl || (local && config.lanUrls[0]) || location.origin;
+  return `${base}/g/${token}`;
+}
+
+// Same format as joinLink() in src/services/whatsapp.ts
+function joinLink(token) {
+  if (!config.whatsapp.joinNumber) return null;
+  return `https://wa.me/${config.whatsapp.joinNumber}?text=${encodeURIComponent('🕵️ אני בפנים #' + token)}`;
+}
+
+function inviteMessage(g) {
+  const c = character(g.characterId);
+  const join = joinLink(g.token);
+  return [
+    `🕵️ ${scenario.title}`,
+    `${g.guestName}, הוזמנת לערב תעלומת רצח! הדמות שלך: *${c?.name}* (${c?.role}).`,
+    join ? `\n1. לחצו כאן ושלחו את ההודעה כדי לקבל את קובץ הדמות בוואטסאפ:\n${join}` : '',
+    `\n${join ? '2. ' : ''}הדף הסודי שלך (שם יופיעו כל ההודעות הפרטיות):\n${guestPageUrl(g.token)}`,
+    `\nאל תספרו לאף אחד מי אתם 🤫`,
+  ].filter(Boolean).join('\n');
+}
+
+async function copyText(text, label) {
   try {
-    const res = await fetch('/api/host/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        scenarioId,
-        guests,
-        hostPhone: document.getElementById('host-phone').value,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
-    gameState = data;
-    showToast('Evening started!', 'success');
-    switchToLivePanel();
-  } catch (e) {
-    showToast(e.message, 'error');
-    btn.disabled = false;
-    btn.textContent = 'START EVENING';
-  }
-});
-
-// ── Live panel ─────────────────────────────────────────────────────────────
-function switchToLivePanel() {
-  document.getElementById('setup-panel').style.display = 'none';
-  const lp = document.getElementById('live-panel');
-  lp.classList.add('visible');
-  startElapsedTimer();
-  renderGuestStatusList();
-  updateStatusBadge('active');
-}
-
-function startElapsedTimer() {
-  startTime = startTime || new Date();
-  elapsedTimer = setInterval(() => {
-    if (isPaused) return;
-    const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
-    const s = String(elapsed % 60).padStart(2, '0');
-    document.getElementById('elapsed').textContent = `${m}:${s}`;
-  }, 1000);
-}
-
-function renderGuestStatusList() {
-  const container = document.getElementById('guest-status-list');
-  container.innerHTML = guests.map(g => `
-    <div class="guest-status-item">
-      <div>
-        <div class="guest-name">${g.guestName || '—'}</div>
-        <div class="guest-char">${DEFAULT_CHARACTERS.find(c => c.id === g.characterId)?.label ?? g.characterId}</div>
-      </div>
-      <div class="consent-dot" id="dot-${g.phone.replace(/\+/g, '')}"></div>
-    </div>
-  `).join('');
-}
-
-// ── Controls ───────────────────────────────────────────────────────────────
-document.getElementById('btn-next').addEventListener('click', async () => {
-  const btn = document.getElementById('btn-next');
-  btn.disabled = true;
-  try {
-    const res = await fetch('/api/host/next', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
-    showToast(`Event ${data.index + 1}/${data.total}: ${data.label}`, 'success');
-  } catch (e) {
-    showToast(e.message, 'error');
-  } finally {
-    setTimeout(() => { btn.disabled = false; }, 1500);
-  }
-});
-
-document.getElementById('btn-pause').addEventListener('click', async () => {
-  const endpoint = isPaused ? '/api/host/resume' : '/api/host/pause';
-  try {
-    const res = await fetch(endpoint, { method: 'POST' });
-    if (!res.ok) return;
-    isPaused = !isPaused;
-    const btn = document.getElementById('btn-pause');
-    btn.textContent = isPaused ? '▶ RESUME' : '⏸ PAUSE';
-    btn.classList.toggle('paused', isPaused);
-    updateStatusBadge(isPaused ? 'paused' : 'active');
-    showToast(isPaused ? 'Evening paused' : 'Evening resumed');
-  } catch (e) { showToast(e.message, 'error'); }
-});
-
-document.getElementById('btn-wildcard').addEventListener('click', async () => {
-  const btn = document.getElementById('btn-wildcard');
-  btn.disabled = true;
-  btn.textContent = '⚡ GENERATING…';
-  try {
-    const res = await fetch('/api/host/wildcard', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
-    showToast('Wildcard fired!', 'success');
-  } catch (e) {
-    showToast(e.message, 'error');
-  } finally {
-    setTimeout(() => {
-      btn.disabled = false;
-      btn.textContent = '⚡ WILDCARD';
-    }, 3000);
-  }
-});
-
-// ── SSE ────────────────────────────────────────────────────────────────────
-function connectSSE() {
-  const es = new EventSource('/api/events?role=host');
-
-  es.onmessage = (e) => {
-    try {
-      const msg = JSON.parse(e.data);
-      handleSSEMessage(msg);
-    } catch {}
-  };
-
-  es.onerror = () => {
-    setTimeout(connectSSE, 3000);
-  };
-}
-
-function handleSSEMessage(msg) {
-  const { type, payload, timestamp } = msg;
-
-  switch (type) {
-    case 'state':
-      if (payload) {
-        gameState = payload;
-        updateStatusBadge(payload.status);
-        if (payload.status === 'active' || payload.status === 'paused') {
-          // Already in live panel or need to switch
-        }
-      }
-      break;
-
-    case 'event_fired':
-      appendLogEntry({
-        type: 'screen',
-        time: formatTime(timestamp),
-        title: payload.label,
-        detail: payload.screenEvent?.body?.slice(0, 100) + '…',
-      });
-      updateCurrentEvent(payload.label, payload.screenEvent);
-      updateTimeline(payload.eventId);
-      break;
-
-    case 'buzz':
-      if (payload.type === 'inbound') {
-        appendLogEntry({
-          type: 'buzz',
-          time: formatTime(timestamp),
-          title: `Inbound from ${payload.from}`,
-          detail: payload.text,
-        });
-      } else {
-        appendLogEntry({
-          type: 'buzz',
-          time: formatTime(timestamp),
-          title: `Buzz → ${payload.guestName}`,
-          detail: payload.preview,
-        });
-      }
-      break;
-
-    case 'call':
-      appendLogEntry({
-        type: 'call',
-        time: formatTime(timestamp),
-        title: `Call → ${payload.guestName}`,
-        detail: `Caller: ${payload.callerName}`,
-      });
-      break;
-
-    case 'screen_update':
-      appendLogEntry({
-        type: 'screen',
-        time: formatTime(timestamp),
-        title: payload.title,
-        detail: payload.body?.slice(0, 100) + '…',
-      });
-      break;
+    await navigator.clipboard.writeText(text);
+    showToast(`${label} copied. Paste it into WhatsApp.`, 'success');
+  } catch {
+    window.prompt('Copy this text:', text);
   }
 }
 
-function updateCurrentEvent(label, screenEvent) {
-  document.getElementById('current-event-title').textContent = label;
-  document.getElementById('current-event-meta').textContent =
-    screenEvent ? `${screenEvent.type.toUpperCase()} — ${screenEvent.title}` : '';
+function character(id) {
+  return scenario?.characters.find(c => c.id === id);
 }
 
-function updateTimeline(firedEventId) {
-  // Re-render timeline based on state
-  const items = document.querySelectorAll('.timeline-item');
-  items.forEach(item => {
-    if (item.dataset.eventId === firedEventId) {
-      item.classList.remove('upcoming', 'current');
-      item.classList.add('current');
-    }
+function windowOpen(g) {
+  return g.lastInboundAt && Date.now() - new Date(g.lastInboundAt).getTime() < 24 * 3600 * 1000;
+}
+
+const INVITE_CHIP = {
+  not_sent: ['dim', 'Not sent'], sent: ['warn', 'Sent'], failed: ['bad', 'Failed'],
+  confirmed: ['ok', 'Confirmed'], declined: ['bad', 'Declined'],
+};
+
+function renderGuestStatus() {
+  const wa = config.whatsapp;
+  $('invite-hint').innerHTML = !wa.configured
+    ? 'WhatsApp isn\'t connected, so messages go only to each guest\'s private page. Use <b>Copy invite</b> and send it from your own WhatsApp.'
+    : wa.template
+      ? 'Invites go out with your approved template. When a guest replies "כן" or taps their join link, their character file is sent automatically.'
+      : 'No approved template yet, so the game number can\'t message guests first. Send each guest their invite from your own WhatsApp (<b>Copy invite</b>). When they tap the link inside, they\'re connected and get their character file automatically.';
+  $('btn-send-invites').hidden = !wa.configured;
+
+  $('guest-status').innerHTML = state.guests.map(g => {
+    const c = character(g.characterId);
+    const [cls, label] = INVITE_CHIP[g.inviteStatus] ?? ['dim', g.inviteStatus];
+    const win = !wa.configured ? ['dim', 'Page only'] : windowOpen(g) ? ['ok', 'Connected'] : ['warn', 'Not connected'];
+    return `<tr>
+      <td>
+        <div class="guest-name">${esc(g.guestName)}</div>
+        <div class="guest-char" dir="rtl">${esc(c?.name)} — ${esc(c?.role)}</div>
+        <div class="guest-char">${esc(g.phone)}</div>
+        ${g.lastError ? `<div class="guest-error">${esc(g.lastError)}</div>` : ''}
+      </td>
+      <td><span class="chip ${cls}">${label}</span></td>
+      <td><span class="chip ${g.briefingSent ? 'ok' : 'dim'}">${g.briefingSent ? 'Sent' : 'Not yet'}</span></td>
+      <td><span class="chip ${win[0]}">${win[1]}</span></td>
+      <td><div class="actions">
+        <button class="btn small" type="button" data-copy="${esc(g.token)}">Copy invite</button>
+        <a class="btn small" href="${esc(guestPageUrl(g.token))}" target="_blank" rel="noopener">Page ↗</a>
+        ${wa.configured ? `<button class="btn small" type="button" data-invite="${esc(g.token)}">Invite</button>` : ''}
+        <button class="btn small" type="button" data-brief="${esc(g.token)}">${g.briefingSent ? 'Resend file' : 'Send file'}</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+}
+
+$('guest-status').addEventListener('click', (e) => {
+  const t = e.target;
+  const g = state.guests.find(x => x.token === (t.dataset.copy || t.dataset.invite || t.dataset.brief));
+  if (!g) return;
+  if (t.dataset.copy) copyText(inviteMessage(g), `${g.guestName}'s invite`);
+  if (t.dataset.invite) act(t, () => api('/api/host/invite', { token: g.token }), `Invite sent to ${g.guestName}`);
+  if (t.dataset.brief) act(t, () => api('/api/host/brief', { token: g.token }), `Character file sent to ${g.guestName}`);
+});
+
+$('btn-copy-all').addEventListener('click', () => {
+  copyText(state.guests.map(g => `── ${g.guestName} ──\n${inviteMessage(g)}`).join('\n\n'), 'All invites');
+});
+$('btn-send-invites').addEventListener('click', (e) => act(e.target, () => api('/api/host/invite', {}), r => `${r.sent} invites sent`));
+$('btn-send-briefs').addEventListener('click', (e) => act(e.target, () => api('/api/host/brief', {}), r => r.sent ? `${r.sent} character files sent` : 'Everyone already has their file'));
+
+// ── Setup: pre-flight ──────────────────────────────────────────────────────
+async function runPreflight(button) {
+  await act(button, async () => {
+    const checks = await api('/api/preflight');
+    const icon = { ok: '✓', warn: '!', fail: '✕' };
+    let group = '';
+    $('checks').innerHTML = checks.map(c => {
+      const head = c.group !== group ? `<div class="check-group">${esc(group = c.group)}</div>` : '';
+      return `${head}<div class="check ${c.level}"><span class="icon">${icon[c.level]}</span><span>${esc(c.label)}</span><span class="detail">${esc(c.detail)}</span></div>`;
+    }).join('');
   });
 }
+$('btn-preflight').addEventListener('click', (e) => runPreflight(e.target));
+$('btn-test-message').addEventListener('click', (e) => act(e.target,
+  () => api('/api/host/test-message', { phone: $('host-phone').value }),
+  r => r.mock ? 'WhatsApp isn\'t connected: the test was only written to the server log' : 'Test sent. Check your phone.'));
 
-function appendLogEntry({ type, time, title, detail }) {
-  const log = document.getElementById('event-log');
-  const entry = document.createElement('div');
-  entry.className = 'log-entry';
-  entry.innerHTML = `
-    <div class="log-time">${time}</div>
-    <div class="log-body">
-      <div class="log-type ${type}">${type.toUpperCase()}</div>
-      <div class="log-title">${escHtml(title)}</div>
-      ${detail ? `<div class="log-detail">${escHtml(detail)}</div>` : ''}
-    </div>
-  `;
-  log.appendChild(entry);
-  log.scrollTop = log.scrollHeight;
-  updateProgress();
+$('btn-start').addEventListener('click', (e) => act(e.target, () => api('/api/host/start', {}), 'The night has started'));
+
+// Destructive buttons need two clicks
+function armed(button, fn) {
+  button.addEventListener('click', () => {
+    if (!button.classList.contains('armed')) {
+      button.classList.add('armed');
+      button.dataset.label = button.textContent;
+      button.textContent = 'Click again to confirm';
+      setTimeout(() => { button.classList.remove('armed'); button.textContent = button.dataset.label; }, 4000);
+      return;
+    }
+    button.classList.remove('armed');
+    button.textContent = button.dataset.label;
+    fn(button);
+  });
+}
+const resetNight = (b) => act(b, async () => {
+  await api('/api/host/reset', {});
+  state = null;
+  draftGuests = defaultGuests();
+  renderGuestEditor();
+  render();
+}, 'Night discarded');
+armed($('btn-reset-setup'), resetNight);
+armed($('btn-reset-live'), resetNight);
+$('btn-new-night').addEventListener('click', (e) => resetNight(e.target));
+
+// ── Live ───────────────────────────────────────────────────────────────────
+$('btn-next').addEventListener('click', (e) => act(e.target, () => api('/api/host/next', { fromIndex: state.currentEventIndex }), r => `Event ${r.index + 1}/${r.total}: ${r.label}`));
+$('btn-pause').addEventListener('click', (e) => act(e.target, () => api(state.status === 'paused' ? '/api/host/resume' : '/api/host/pause', {})));
+$('btn-wildcard').addEventListener('click', (e) => {
+  e.target.textContent = '⚡ Writing…';
+  act(e.target, () => api('/api/host/wildcard', {}), r => `Wildcard: ${r.title}`).finally(() => { e.target.textContent = '⚡ Wildcard'; });
+});
+$('auto-toggle').addEventListener('change', (e) => act(null, () => api('/api/host/auto', { enabled: e.target.checked })));
+
+function elapsedMs() {
+  if (!state?.startedAt) return 0;
+  const end = state.status === 'paused' && state.pausedAt ? new Date(state.pausedAt).getTime() : Date.now();
+  return Math.max(0, end - new Date(state.startedAt).getTime() - (state.pausedMs || 0));
 }
 
-function updateProgress() {
-  if (!gameState) return;
-  // We'll calculate progress from event log entries
-  const log = document.getElementById('event-log');
-  const entries = log.querySelectorAll('.log-entry').length;
-  const total = 7; // timeline events in corporate-betrayal
-  const pct = Math.min(100, Math.round((entries / total) * 100));
-  document.getElementById('progress-bar').style.width = pct + '%';
+function fmt(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function renderTimelineItems(timeline) {
-  const container = document.getElementById('timeline-list');
-  container.innerHTML = timeline.map((evt, i) => `
-    <div class="timeline-item upcoming" data-event-id="${evt.id}">
-      <div class="tl-dot"></div>
-      <div class="tl-label">${evt.label}</div>
-      <div class="tl-index">${i + 1}</div>
-    </div>
-  `).join('');
+function renderLive() {
+  const tl = scenario.timeline;
+  const idx = state.currentEventIndex;
+  $('timeline-list').innerHTML = tl.map((evt, i) => {
+    const cls = i < idx ? 'completed' : i === idx ? 'current' : 'upcoming';
+    const meta = evt.triggerAfterMinutes != null ? `${evt.triggerAfterMinutes}′` : '';
+    const channels = [evt.buzzEvents?.length ? '💬' : '', evt.callEvent ? '📞' : ''].join('');
+    return `<div class="timeline-item ${cls}"><div class="tl-dot"></div><div class="tl-label" dir="rtl">${esc(evt.label)}</div><div class="tl-meta">${channels} ${meta}</div></div>`;
+  }).join('');
+
+  $('progress-bar').style.width = `${Math.round(((idx + 1) / tl.length) * 100)}%`;
+  const current = tl[idx];
+  $('current-event-title').textContent = current?.label ?? '—';
+  $('current-event-meta').textContent = state.lastScreenEvent ? `${state.lastScreenEvent.type.toUpperCase()} — ${state.lastScreenEvent.title}` : '';
+
+  const ended = state.status === 'ended';
+  $('btn-next').disabled = ended || state.status === 'paused' || idx + 1 >= tl.length;
+  $('btn-wildcard').disabled = ended;
+  $('btn-pause').disabled = ended;
+  $('btn-pause').textContent = state.status === 'paused' ? '▶ Resume' : '⏸ Pause';
+  $('btn-pause').classList.toggle('paused', state.status === 'paused');
+  $('auto-toggle').checked = !!state.autoAdvance;
+  $('ended-box').hidden = !ended;
+
+  $('guest-mini-list').innerHTML = state.guests.map(g => {
+    const dot = g.lastError ? 'bad' : !config.whatsapp.configured ? '' : windowOpen(g) ? 'ok' : 'warn';
+    const title = g.lastError || (dot === 'warn' ? 'WhatsApp not connected: messages reach the private page only' : '');
+    return `<div class="guest-mini ${g.lastError ? 'has-error' : ''}" title="${esc(title)}">
+      <div><div class="guest-name">${esc(g.guestName)}</div><div class="guest-char" dir="rtl">${esc(character(g.characterId)?.name)}</div></div>
+      <span class="dot ${dot}"></span></div>`;
+  }).join('');
+  renderNextHint();
 }
 
-// Initialize timeline from hardcoded scenario for now
-renderTimelineItems([
-  { id: 'evt_welcome', label: 'Welcome & Scene Setting' },
-  { id: 'evt_leaked_email', label: 'Leaked Email Drops' },
-  { id: 'evt_security_footage', label: 'Security Footage' },
-  { id: 'evt_ai_call', label: 'The Anonymous Call' },
-  { id: 'evt_forensic_report', label: 'Forensic Report' },
-  { id: 'evt_accusation_round', label: 'Accusation Round' },
-  { id: 'evt_reveal', label: 'Resolution & Reveal' },
-]);
+function renderNextHint() {
+  if (!state || !scenario || state.status === 'setup') return;
+  $('elapsed').textContent = fmt(elapsedMs());
+  const next = scenario.timeline[state.currentEventIndex + 1];
+  if (!next || state.status === 'ended') { $('next-event').textContent = ''; return; }
+  let text = `Next: ${next.label}`;
+  if (state.autoAdvance && next.triggerAfterMinutes != null) {
+    text += ` · auto in ${fmt(next.triggerAfterMinutes * 60000 - elapsedMs())}`;
+  } else if (next.triggerAfterMinutes != null) {
+    text += ` · planned at ${next.triggerAfterMinutes}′`;
+  }
+  $('next-event').textContent = text;
+}
+setInterval(renderNextHint, 1000);
 
-// ── Status badge ───────────────────────────────────────────────────────────
-function updateStatusBadge(status) {
-  const badge = document.getElementById('status-badge');
+let activity = [];
+function renderFeed() {
+  $('feed-count').textContent = `${activity.length} entries`;
+  $('feed').innerHTML = activity.slice().reverse().map(a => `
+    <div class="log-entry ${a.level}">
+      <div class="log-time">${new Date(a.at).toLocaleTimeString('en-GB')}</div>
+      <div><div class="log-type ${a.kind}">${esc(a.kind)}</div><div class="log-title">${esc(a.title)}</div>${a.detail ? `<div class="log-detail" dir="auto">${esc(a.detail)}</div>` : ''}</div>
+    </div>`).join('');
+}
+
+// ── Render ─────────────────────────────────────────────────────────────────
+function render() {
+  const status = state?.status ?? 'none';
+  const badge = $('status-badge');
   badge.className = `status-pill ${status}`;
-  badge.textContent = status.toUpperCase();
+  badge.textContent = { none: 'No night', setup: 'Setting up', active: 'Live', paused: 'Paused', ended: 'Ended' }[status];
+  $('scenario-name').textContent = state && scenario ? scenario.title : '';
+
+  const live = status === 'active' || status === 'paused' || status === 'ended';
+  $('setup-view').hidden = live;
+  $('live-view').hidden = !live;
+  $('elapsed').hidden = !live;
+  $('scenario-select').disabled = false;
+  ['step-invite', 'step-preflight', 'step-start'].forEach(id => { $(id).hidden = !state || live; });
+
+  if (state && !live) renderGuestStatus();
+  if (live) renderLive();
+  activity = state?.activity ?? [];
+  renderFeed();
+}
+
+// ── Live updates ───────────────────────────────────────────────────────────
+function connectSSE() {
+  const es = new EventSource(`/api/events?role=host&pin=${encodeURIComponent(pin)}`);
+  es.onmessage = async (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.type === 'state') {
+      const prevScenario = state?.scenarioId;
+      state = msg.payload;
+      if (state && state.scenarioId !== prevScenario && state.scenarioId !== scenario?.id) await loadScenario(state.scenarioId);
+      render();
+    } else if (msg.type === 'activity') {
+      activity.push(msg.payload);
+      if (state) state.activity = activity;
+      renderFeed();
+      if (msg.payload.level === 'error') showToast(`${msg.payload.title}\n${msg.payload.detail ?? ''}`, 'error');
+    }
+  };
+  // EventSource reconnects by itself; the server re-sends the full state on connect
 }
 
 // ── Utils ──────────────────────────────────────────────────────────────────
-function formatTime(iso) {
-  const d = new Date(iso);
-  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-}
-
-function escHtml(str) {
-  return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
-
 let toastTimer;
 function showToast(msg, type = '') {
-  const toast = document.getElementById('toast');
+  const toast = $('toast');
   toast.textContent = msg;
   toast.className = `show ${type}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.className = ''; }, 3000);
+  toastTimer = setTimeout(() => { toast.className = ''; }, type === 'error' ? 7000 : 3500);
 }
 
-// ── Init ───────────────────────────────────────────────────────────────────
 boot();
 </script>
 </body>

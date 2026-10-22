@@ -1,63 +1,42 @@
-import https from "https";
-import { Buffer } from "buffer";
+import { request } from "./http";
+import { toE164 } from "./phone";
 
-const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER } = process.env;
+const {
+  TWILIO_ACCOUNT_SID,
+  TWILIO_AUTH_TOKEN,
+  TWILIO_PHONE_NUMBER,
+  // Google's Hebrew voice; Polly has none. See https://www.twilio.com/docs/voice/twiml/say/text-speech
+  TWILIO_VOICE = "Google.he-IL-Standard-A",
+  TWILIO_VOICE_LANGUAGE = "he-IL",
+} = process.env;
 
-function twilioRequest(path: string, body: URLSearchParams): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const payload = body.toString();
-    const auth = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString("base64");
-    const options = {
-      hostname: "api.twilio.com",
-      path,
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Content-Length": Buffer.byteLength(payload),
-      },
-    };
-    const req = https.request(options, (res) => {
-      let data = "";
-      res.on("data", (chunk) => (data += chunk));
-      res.on("end", () => {
-        try {
-          resolve(JSON.parse(data));
-        } catch {
-          resolve(data);
-        }
-      });
-    });
-    req.on("error", reject);
-    req.write(payload);
-    req.end();
-  });
+export function isTwilioConfigured(): boolean {
+  return !!(TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_PHONE_NUMBER);
 }
 
-export async function initiateCall(toPhone: string, script: string, callerName: string): Promise<unknown> {
-  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_PHONE_NUMBER) {
-    console.log(`[Twilio MOCK] Calling: ${toPhone}`);
-    console.log(`[Twilio MOCK] Script: ${script}`);
-    return { mock: true };
+function escapeXml(text: string): string {
+  return text.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c] ?? c));
+}
+
+/** Returns false in mock mode (no credentials): the call is only logged. */
+export async function initiateCall(toPhone: string, script: string): Promise<boolean> {
+  if (!isTwilioConfigured()) {
+    console.log(`[Twilio MOCK] Calling ${toE164(toPhone)}\n${script}\n`);
+    return false;
   }
 
-  // TwiML that reads the script using AI voice
+  // Pause first so the guest has time to say "hello" before the voice starts
   const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="Polly.Matthew-Neural" language="en-US">
-    ${script.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c] ?? c))}
-  </Say>
+  <Pause length="1"/>
+  <Say voice="${TWILIO_VOICE}" language="${TWILIO_VOICE_LANGUAGE}">${escapeXml(script)}</Say>
 </Response>`;
 
-  const params = new URLSearchParams({
-    To: toPhone,
-    From: TWILIO_PHONE_NUMBER,
-    Twiml: twiml,
-    CallerId: callerName,
+  const auth = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString("base64");
+  await request(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`, {
+    method: "POST",
+    headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ To: toE164(toPhone), From: TWILIO_PHONE_NUMBER!, Twiml: twiml }).toString(),
   });
-
-  return twilioRequest(
-    `/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`,
-    params
-  );
+  return true;
 }

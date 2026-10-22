@@ -1,105 +1,161 @@
-import type { Scenario, TimelineEvent, GameState } from "../types";
+import type { Scenario, ScreenEvent, TimelineEvent } from "../types";
 import { stateManager } from "./state";
-import { sendBuzzMessage, sendRevealMessage } from "./whatsapp";
+import { isRevealEvent, loadScenario } from "./scenario";
+import { buzzText, revealText } from "./whatsapp";
 import { initiateCall } from "./twilio";
-import { generateWildcardEvent } from "./claude";
+import { fallbackWildcard, generateWildcards } from "./claude";
+import { deliver } from "./messaging";
 
-export async function fireEvent(scenario: Scenario, event: TimelineEvent, state: GameState): Promise<void> {
-  console.log(`[Orchestrator] Firing event: ${event.id} — ${event.label}`);
+const WILDCARD_POOL_SIZE = 4;
 
-  // Screen broadcast
-  if (event.screenEvent) {
-    stateManager.broadcastToRole("screen", "screen_update", event.screenEvent);
-    stateManager.broadcast("event_fired", {
-      eventId: event.id,
-      label: event.label,
-      screenEvent: event.screenEvent,
-    });
+// One event at a time: a double-tap on Next must not fire two events
+let busy = false;
+
+async function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  if (busy) throw new Error("Still sending the previous event, try again in a moment");
+  busy = true;
+  try {
+    return await fn();
+  } finally {
+    busy = false;
   }
+}
 
-  // Individual WhatsApp buzzes
-  if (event.buzzEvents?.length) {
-    for (const buzz of event.buzzEvents) {
-      const assignment = state.guests.find((g) => g.characterId === buzz.characterId);
-      if (assignment?.phone) {
-        stateManager.broadcastToRole("host", "buzz", {
-          characterId: buzz.characterId,
-          guestName: assignment.guestName,
-          preview: buzz.message.slice(0, 50) + "…",
-        });
-        try {
-          await sendBuzzMessage(assignment.phone, buzz.message);
-        } catch (err) {
-          console.error(`[Orchestrator] WhatsApp buzz failed for ${assignment.guestName}:`, err);
-        }
-      }
-    }
-  }
+/** Fires the next timeline event. Used by the Next button, Start, and auto-advance. */
+export function advance(): Promise<{ event: TimelineEvent; index: number; total: number }> {
+  return exclusive(async () => {
+    const state = stateManager.requireState();
+    const scenario = loadScenario(state.scenarioId);
+    const index = state.currentEventIndex + 1;
+    if (index >= scenario.timeline.length) throw new Error("No more events in the timeline");
+    stateManager.advanceEvent();
+    const event = scenario.timeline[index];
+    await fireEvent(scenario, event);
+    return { event, index, total: scenario.timeline.length };
+  });
+}
 
-  // Voice call
-  if (event.callEvent) {
-    const assignment = state.guests.find((g) => g.characterId === event.callEvent!.characterId);
-    if (assignment?.phone) {
-      stateManager.broadcast("call", {
-        characterId: event.callEvent.characterId,
-        guestName: assignment.guestName,
-        callerName: event.callEvent.callerName,
-      });
-      try {
-        await initiateCall(assignment.phone, event.callEvent.script, event.callEvent.callerName);
-      } catch (err) {
-        console.error(`[Orchestrator] Twilio call failed for ${assignment.guestName}:`, err);
-      }
-    }
-  }
+async function fireEvent(scenario: Scenario, event: TimelineEvent): Promise<void> {
+  const state = stateManager.requireState();
+  const reveal = isRevealEvent(scenario, event);
+  stateManager.log({ level: "info", kind: "screen", title: `Event: ${event.label}` });
 
-  // Reveal sequence
-  if (event.id === "evt_reveal") {
-    const revealText = scenario.resolution.revealScript;
-    stateManager.broadcastToRole("screen", "screen_update", {
-      type: "announcement",
-      title: "THE MERIDIAN VERDICT",
-      body: revealText,
-    });
-    for (const guest of state.guests) {
-      if (guest.phone) {
-        try {
-          await sendRevealMessage(guest.phone, revealText);
-        } catch (err) {
-          console.error(`[Orchestrator] Reveal message failed for ${guest.guestName}:`, err);
-        }
-      }
-    }
+  if (reveal) {
+    const murderer = scenario.characters.find((c) => c.id === scenario.resolution.murderer);
+    const screen: ScreenEvent = {
+      type: "reveal",
+      title: event.screenEvent?.title ?? "והרוצח הוא...",
+      suspect: murderer?.name ?? scenario.resolution.murderer,
+      sub: murderer?.role,
+      body: scenario.resolution.revealScript,
+    };
+    stateManager.setScreen(screen);
+    stateManager.emit("host", "event_fired", { eventId: event.id, label: event.label, screenEvent: screen });
+    const text = revealText(scenario, screen.suspect!);
+    await Promise.all(state.guests.map((g) => deliver(g, "reveal", text)));
+    stateManager.markEventCompleted(event.id);
     stateManager.setStatus("ended");
+    return;
   }
 
+  if (event.screenEvent) {
+    stateManager.setScreen(event.screenEvent);
+    stateManager.emit("host", "event_fired", { eventId: event.id, label: event.label, screenEvent: event.screenEvent });
+  }
+
+  const buzzes = (event.buzzEvents ?? []).map(async (buzz) => {
+    const guest = state.guests.find((g) => g.characterId === buzz.characterId);
+    if (!guest) {
+      stateManager.log({ level: "warn", kind: "buzz", title: `No guest plays ${buzz.characterId}`, detail: "Private message skipped" });
+      return;
+    }
+    const ok = await deliver(guest, "buzz", buzzText(buzz.message));
+    if (ok) stateManager.log({ level: "info", kind: "buzz", title: `Private message → ${guest.guestName}`, detail: buzz.message.slice(0, 80) });
+  });
+
+  const call = (async () => {
+    if (!event.callEvent) return;
+    const guest = state.guests.find((g) => g.characterId === event.callEvent!.characterId);
+    if (!guest) {
+      stateManager.log({ level: "warn", kind: "call", title: `No guest plays ${event.callEvent.characterId}`, detail: "Call skipped" });
+      return;
+    }
+    stateManager.emit("screen", "call", { callerName: event.callEvent.callerName, guestName: guest.guestName });
+    try {
+      const real = await initiateCall(guest.phone, event.callEvent.script);
+      stateManager.log({ level: "info", kind: "call", title: `Calling ${guest.guestName}`, detail: real ? event.callEvent.callerName : "mock mode, not dialed" });
+    } catch (err) {
+      stateManager.log({ level: "error", kind: "call", title: `Call to ${guest.guestName} failed`, detail: (err as Error).message });
+      // The script still reaches them in writing
+      await deliver(guest, "buzz", buzzText(`📞 ${event.callEvent.callerName}:\n${event.callEvent.script}`));
+    }
+  })();
+
+  await Promise.all([...buzzes, call]);
   stateManager.markEventCompleted(event.id);
 }
 
-export async function fireWildcard(scenario: Scenario, state: GameState): Promise<void> {
-  stateManager.incrementWildcard();
-  const currentEvent = scenario.timeline[state.currentEventIndex];
-  const characterNames = state.guests.map((g) => {
-    const char = scenario.characters.find((c) => c.id === g.characterId);
-    return char?.name ?? g.guestName;
+/** Shows a plot twist on the TV, from the pre-generated pool when possible. */
+export function fireWildcard(): Promise<{ title: string; body: string }> {
+  return exclusive(async () => {
+    const state = stateManager.requireState();
+    const scenario = loadScenario(state.scenarioId);
+    let twist = state.wildcardPool.shift();
+    if (!twist) {
+      try {
+        const label = scenario.timeline[state.currentEventIndex]?.label;
+        const fresh = await generateWildcards(scenario, 3, label);
+        twist = fresh.shift()!;
+        state.wildcardPool.push(...fresh);
+      } catch (err) {
+        stateManager.log({ level: "warn", kind: "wildcard", title: "Used a built-in twist", detail: (err as Error).message });
+        twist = fallbackWildcard(state.wildcardCount);
+      }
+    }
+    state.wildcardCount++;
+    const screen: ScreenEvent = { type: "news", title: `⚡ ${twist.title}`, body: twist.body };
+    stateManager.setScreen(screen);
+    stateManager.emit("host", "event_fired", { eventId: `wildcard_${state.wildcardCount}`, label: "Wildcard", screenEvent: screen });
+    stateManager.log({ level: "info", kind: "wildcard", title: twist.title, detail: twist.body });
+    stateManager.commit();
+    return twist;
   });
+}
 
-  const wildcard = await generateWildcardEvent(
-    scenario.title,
-    currentEvent?.label ?? "opening",
-    characterNames
-  );
+/** Tops up the wildcard pool in the background so the button is instant at the party. */
+export async function prepareWildcards(): Promise<void> {
+  const state = stateManager.getState();
+  if (!state || state.wildcardPool.length >= WILDCARD_POOL_SIZE) return;
+  try {
+    const scenario = loadScenario(state.scenarioId);
+    const fresh = await generateWildcards(scenario, WILDCARD_POOL_SIZE - state.wildcardPool.length);
+    // The session may have been reset while we waited
+    if (stateManager.getState()?.sessionId !== state.sessionId) return;
+    state.wildcardPool.push(...fresh);
+    stateManager.log({ level: "info", kind: "wildcard", title: `${fresh.length} wildcard twists ready` });
+    stateManager.commit();
+  } catch (err) {
+    stateManager.log({ level: "warn", kind: "wildcard", title: "Could not prepare wildcards", detail: (err as Error).message });
+  }
+}
 
-  const wildcardEvent = {
-    type: "news" as const,
-    title: `⚡ ${wildcard.title}`,
-    body: wildcard.body,
-  };
-
-  stateManager.broadcastToRole("screen", "screen_update", wildcardEvent);
-  stateManager.broadcast("event_fired", {
-    eventId: `wildcard_${state.wildcardCount}`,
-    label: "Wildcard",
-    screenEvent: wildcardEvent,
-  });
+/**
+ * Auto-advance: when enabled, fires the next event once the night clock passes
+ * its triggerAfterMinutes. Events without a trigger always wait for the host.
+ */
+export function startAutoAdvance(): void {
+  setInterval(() => {
+    const state = stateManager.getState();
+    if (!state || state.status !== "active" || !state.autoAdvance || busy) return;
+    let next: TimelineEvent | undefined;
+    try {
+      next = loadScenario(state.scenarioId).timeline[state.currentEventIndex + 1];
+    } catch {
+      return;
+    }
+    if (next?.triggerAfterMinutes == null) return;
+    if (stateManager.elapsedMs() >= next.triggerAfterMinutes * 60_000) {
+      advance().catch((err) => stateManager.log({ level: "error", kind: "system", title: "Auto-advance failed", detail: err.message }));
+    }
+  }, 5000).unref();
 }

@@ -1,145 +1,126 @@
-import https from "https";
+import Anthropic from "@anthropic-ai/sdk";
+import type { Character, Scenario } from "../types";
 
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-const MODEL = "claude-sonnet-4-6";
+const MODEL = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
 
-function anthropicRequest(messages: unknown[], systemPrompt: string, maxTokens = 500): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({
-      model: MODEL,
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages,
-    });
+let client: Anthropic | null = null;
 
-    const options = {
-      hostname: "api.anthropic.com",
-      path: "/v1/messages",
-      method: "POST",
-      headers: {
-        "x-api-key": ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(body),
-      },
-    };
+export function isClaudeConfigured(): boolean {
+  return !!process.env.ANTHROPIC_API_KEY;
+}
 
-    const req = https.request(options, (res) => {
-      let data = "";
-      res.on("data", (chunk) => (data += chunk));
-      res.on("end", () => {
-        try {
-          const parsed = JSON.parse(data);
-          resolve(parsed.content?.[0]?.text ?? "");
-        } catch {
-          reject(new Error(`Failed to parse Anthropic response: ${data}`));
-        }
-      });
-    });
-    req.on("error", reject);
-    req.write(body);
-    req.end();
+function getClient(): Anthropic {
+  if (!client) client = new Anthropic({ timeout: 45_000, maxRetries: 1 });
+  return client;
+}
+
+/** Shared scene-setting so every prompt matches the scenario's language and tone. */
+function scenarioSystem(scenario: Scenario, task: string): string {
+  return `אתה כותב תוכן לערב תעלומת רצח חי בשם "${scenario.title}".
+ז'אנר וטון: ${scenario.genre}.
+תקציר: ${scenario.synopsis}
+
+${task}
+
+כתוב תמיד בעברית טבעית ושוטפת, בטון של הז'אנר. אל תחשוף מי הרוצח.`;
+}
+
+async function ask(system: string, prompt: string, extra: Partial<Anthropic.Beta.MessageCreateParamsNonStreaming> = {}) {
+  const response = await getClient().beta.messages.create({
+    model: MODEL,
+    max_tokens: 4000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low" },
+    system,
+    messages: [{ role: "user", content: prompt }],
+    ...extra,
   });
+  if (response.stop_reason === "refusal") throw new Error("Claude declined to write this text");
+  const text = response.content
+    .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("")
+    .trim();
+  if (!text) throw new Error("Claude returned an empty response");
+  return text;
 }
 
-export async function personalizeCharacterBriefing(
-  character: { name: string; role: string; motive: string; alibi: string; instructions: string },
-  guestName: string,
-  scenario: { title: string; synopsis: string }
-): Promise<string> {
-  if (!ANTHROPIC_API_KEY) {
-    return `Welcome, ${guestName}. You are playing ${character.name}. ${character.instructions}`;
-  }
+/** A personal opening paragraph for the character file. Falls back to the scenario's own instructions. */
+export async function personalizeBriefing(character: Character, guestName: string, scenario: Scenario): Promise<string> {
+  if (!isClaudeConfigured()) return character.instructions;
 
-  const system = `You are writing character briefings for a live mystery dinner experience called "${scenario.title}".
-Briefings should feel thrilling, personal, and cinematic. Keep them under 200 words.
-Address the guest directly. Use their real name once. Stay in the genre.`;
+  return ask(
+    scenarioSystem(scenario, "המשימה: לכתוב פסקת פתיחה אישית לקובץ הדמות שאורח מקבל בוואטסאפ לפני הערב."),
+    `כתוב לאורח/ת "${guestName}" שמגלם/ת את ${character.name} (${character.role}).
 
-  const response = await anthropicRequest(
-    [
-      {
-        role: "user",
-        content: `Write a personalized character briefing for guest "${guestName}" who is playing ${character.name} (${character.role}).
+מניע: ${character.motive}
+אליבי: ${character.alibi}
+הוראות משחק: ${character.instructions}
 
-Scenario: ${scenario.synopsis}
-
-Character details:
-- Motive: ${character.motive}
-- Alibi: ${character.alibi}
-- Instructions: ${character.instructions}
-
-Make it feel real, urgent, and personal. Start with their guest name.`,
-      },
-    ],
-    system,
-    300
+עד 90 מילים. פנה ישירות לאורח, השתמש בשמו פעם אחת, ותן לו תחושה שהוא כבר בתוך הסיפור.
+סיים בעצה מעשית אחת איך לשחק את הדמות. בלי כותרות, בלי אימוג'י בהתחלה.`
   );
-
-  return response;
 }
 
-export async function generateWildcardEvent(
-  scenarioTitle: string,
-  currentEventLabel: string,
-  characterNames: string[]
-): Promise<{ title: string; body: string }> {
-  if (!ANTHROPIC_API_KEY) {
-    return {
-      title: "BREAKING: Unexpected Development",
-      body: "A new piece of evidence has emerged that changes everything. Discuss among yourselves.",
-    };
-  }
-
-  const system = `You write surprise plot twists for a live corporate murder mystery dinner called "${scenarioTitle}".
-Twists should be dramatic, short, and instantly discussable. Max 80 words for the body. Keep it corporate thriller tone.`;
-
-  const response = await anthropicRequest(
-    [
-      {
-        role: "user",
-        content: `The dinner is currently at the "${currentEventLabel}" stage.
-Characters present: ${characterNames.join(", ")}.
-Generate a short unexpected wildcard news bulletin that throws new suspicion or information into the mix.
-Return JSON: { "title": "...", "body": "..." }`,
-      },
-    ],
-    system,
-    200
-  );
-
-  try {
-    const match = response.match(/\{[\s\S]*\}/);
-    if (match) return JSON.parse(match[0]);
-  } catch {
-    // fallback below
-  }
-
-  return {
-    title: "ALERT: Anonymous Tip Received",
-    body: response.slice(0, 300),
-  };
+export interface Wildcard {
+  title: string;
+  body: string;
 }
 
-export async function generatePersonalizedOnboarding(
-  guestName: string,
-  characterName: string,
-  scenarioTitle: string
-): Promise<string> {
-  if (!ANTHROPIC_API_KEY) {
-    return `You've been selected. ${scenarioTitle} begins tonight. You are ${characterName}. More details to follow. — M`;
-  }
+const FALLBACK_WILDCARDS: Wildcard[] = [
+  { title: "עדות חדשה הגיעה", body: "מישהו בחדר ראה יותר ממה שסיפר. לכל אחד יש דקה להסביר איפה היה בדיוק." },
+  { title: "המשטרה מבקשת הצבעה", body: "כל אחד מצביע עכשיו על החשוד הכי מפוקפק בעיניו. מי שמקבל הכי הרבה קולות חייב לענות על שלוש שאלות." },
+  { title: "פריט נעלם", body: "ראיה חשובה נעלמה מהשולחן ממש עכשיו. מי נגע בה אחרון?" },
+];
 
-  const system = `You write cryptic, cinematic opening WhatsApp messages for a mystery dinner experience.
-One paragraph, maximum 60 words. No explanation. Create intrigue. Sign it "— M". Corporate thriller tone.`;
+/**
+ * Generates several plot twists at once, ahead of the night, so the Wildcard
+ * button never waits on the network during the party.
+ */
+export async function generateWildcards(scenario: Scenario, count: number, stageLabel?: string): Promise<Wildcard[]> {
+  if (!isClaudeConfigured()) return FALLBACK_WILDCARDS.slice(0, count);
 
-  return anthropicRequest(
-    [
-      {
-        role: "user",
-        content: `Write the opening WhatsApp message for guest "${guestName}" who will play "${characterName}" in "${scenarioTitle}". Make it feel like they've been contacted by a whistleblower.`,
+  const characters = scenario.characters.map((c) => `${c.name} (${c.role})`).join(", ");
+  const text = await ask(
+    scenarioSystem(scenario, "המשימה: לכתוב טוויסטים קצרים בעלילה שמוצגים על מסך הטלוויזיה כמבזק."),
+    `כתוב ${count} טוויסטים שונים זה מזה.
+דמויות: ${characters}.
+${stageLabel ? `השלב הנוכחי בערב: ${stageLabel}.` : ""}
+כל טוויסט: כותרת של עד 6 מילים, וגוף של עד 45 מילים שמטיל חשד חדש או נותן לשולחן משהו לדבר עליו.
+אל תמציא ראיות שסותרות את הפתרון ואל תכריע מי הרוצח.`,
+    {
+      output_config: {
+        effort: "low",
+        format: {
+          type: "json_schema",
+          schema: {
+            type: "object",
+            properties: {
+              wildcards: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { title: { type: "string" }, body: { type: "string" } },
+                  required: ["title", "body"],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ["wildcards"],
+            additionalProperties: false,
+          },
+        },
       },
-    ],
-    system,
-    120
+    }
   );
+
+  const parsed = JSON.parse(text) as { wildcards: Wildcard[] };
+  const wildcards = parsed.wildcards.filter((w) => w.title && w.body);
+  if (!wildcards.length) throw new Error("Claude returned no wildcards");
+  return wildcards;
+}
+
+export function fallbackWildcard(index: number): Wildcard {
+  return FALLBACK_WILDCARDS[index % FALLBACK_WILDCARDS.length];
 }

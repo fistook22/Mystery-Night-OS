@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "http";
+import type { ServerResponse } from "http";
 import fs from "fs";
 import path from "path";
 
@@ -19,38 +19,32 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-export async function serveStatic(
-  _req: IncomingMessage,
-  res: ServerResponse,
-  pathname: string
-): Promise<void> {
-  // Route / to host dashboard
-  let filePath = pathname === "/" ? "/host/index.html" : pathname;
+const PAGES: Record<string, string> = {
+  "/": "/host/index.html",
+  "/host": "/host/index.html",
+  "/screen": "/screen/index.html",
+  "/demo": "/demo.html",
+};
 
-  // Route /host -> /host/index.html and /screen -> /screen/index.html
-  if (filePath === "/host" || filePath === "/host/") filePath = "/host/index.html";
-  if (filePath === "/screen" || filePath === "/screen/") filePath = "/screen/index.html";
+export function serveStatic(res: ServerResponse, pathname: string): void {
+  let filePath = PAGES[pathname.replace(/\/+$/, "") || "/"] ?? pathname;
+  // Guest private pages: /g/<token>
+  if (/^\/g\/[0-9a-f]{8}\/?$/i.test(pathname)) filePath = "/guest/index.html";
 
-  const fullPath = path.join(publicDir, filePath);
-
-  // Security: prevent path traversal
-  if (!fullPath.startsWith(publicDir)) {
+  const fullPath = path.join(publicDir, decodeURIComponent(filePath));
+  if (!fullPath.startsWith(publicDir + path.sep)) {
     res.writeHead(403);
     res.end("Forbidden");
     return;
   }
-
-  if (!fs.existsSync(fullPath)) {
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
     res.writeHead(404, { "Content-Type": "text/plain" });
     res.end("Not found");
     return;
   }
 
-  const ext = path.extname(fullPath).toLowerCase();
-  const contentType = MIME[ext] ?? "application/octet-stream";
-
   res.writeHead(200, {
-    "Content-Type": contentType,
+    "Content-Type": MIME[path.extname(fullPath).toLowerCase()] ?? "application/octet-stream",
     "Cache-Control": "no-cache",
   });
   fs.createReadStream(fullPath).pipe(res);

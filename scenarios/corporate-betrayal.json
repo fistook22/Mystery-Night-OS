@@ -215,6 +215,7 @@
       "id": "evt_reveal",
       "order": 6,
       "label": "הפתרון וחשיפת הרוצח",
+      "isReveal": true,
       "channels": ["screen", "whatsapp"],
       "screenEvent": {
         "type": "announcement",

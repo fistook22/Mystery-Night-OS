@@ -675,6 +675,72 @@
     }
 
     /* ═══════════════════════════════════════
+       REVEAL
+    ═══════════════════════════════════════ */
+    #reveal-screen {
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 22px;
+      text-align: center;
+      padding: 40px 60px 60px;
+      background: radial-gradient(ellipse at center, #2a0a12 0%, var(--bg) 75%);
+    }
+    #reveal-screen .reveal-teaser {
+      font-family: var(--font-display);
+      font-size: clamp(28px, 4vw, 56px);
+      color: var(--text-dim);
+    }
+    #reveal-screen .reveal-count {
+      font-family: Impact, 'Arial Black', sans-serif;
+      font-size: clamp(80px, 14vw, 200px);
+      color: var(--accent);
+      line-height: 1;
+    }
+    #reveal-screen .reveal-name {
+      font-family: Impact, 'Arial Black', sans-serif;
+      font-size: clamp(56px, 9vw, 140px);
+      color: var(--gold);
+      line-height: 1;
+      letter-spacing: 2px;
+      text-shadow: 0 0 40px rgba(255, 214, 10, 0.35);
+    }
+    #reveal-screen .reveal-role {
+      font-size: clamp(16px, 2vw, 26px);
+      color: var(--text);
+      letter-spacing: 3px;
+    }
+    #reveal-screen .reveal-script {
+      font-family: var(--font-display);
+      font-size: clamp(15px, 1.6vw, 24px);
+      line-height: 1.55;
+      max-height: 42vh;
+      overflow-y: auto;
+      max-width: 1000px;
+      color: var(--text);
+      white-space: pre-line;
+    }
+    #reveal-screen .reveal-name.in { animation: stamp 0.6s cubic-bezier(.2,1.6,.4,1) both; }
+    #reveal-screen .fade-in { animation: fadeUp 1.2s ease 0.4s both; }
+    @keyframes stamp { from { transform: scale(2.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    @keyframes fadeUp { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      #reveal-screen .reveal-name.in, #reveal-screen .fade-in { animation: none; }
+    }
+
+    #fullscreen-hint {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 13px;
+      color: var(--text-dim);
+      letter-spacing: 1px;
+      z-index: 70;
+      pointer-events: none;
+    }
+
+    /* ═══════════════════════════════════════
        PAUSED OVERLAY
     ═══════════════════════════════════════ */
     #paused-overlay {
@@ -884,9 +950,17 @@
 </div>
 
 <!-- ── Ended ── -->
+<div id="reveal-screen" class="screen">
+  <div class="reveal-teaser" id="reveal-teaser"></div>
+  <div class="reveal-count" id="reveal-count"></div>
+  <div class="reveal-name" id="reveal-name" hidden></div>
+  <div class="reveal-role" id="reveal-role" hidden></div>
+  <div class="reveal-script" id="reveal-script" hidden></div>
+</div>
+
 <div id="ended-screen" class="screen">
   <div class="title">התעלומה נפתרה.</div>
-  <div class="subtitle" id="ended-text">בדקו את הוואטסאפ שלכם לחשיפה המלאה ולציון הבלש שלכם.</div>
+  <div class="subtitle" id="ended-text">תודה ששיחקתם. הפתרון המלא נשלח לכל אחד מכם בוואטסאפ.</div>
 </div>
 
 <!-- ── Paused overlay ── -->
@@ -904,6 +978,8 @@
   </div>
 </div>
 
+<div id="fullscreen-hint">לחצו על המסך למסך מלא</div>
+
 <!-- ── Transition overlay ── -->
 <div id="transition-overlay"></div>
 
@@ -918,11 +994,17 @@ const TYPE_MAP = {
   missing:      { screen: 'missing' },
   social:       { screen: 'social' },
   newspaper:    { screen: 'newspaper' },
+  reveal:       { screen: 'reveal' },
 };
 
-const ALL_SCREENS = ['idle', 'event', 'cctv', 'evidence', 'missing', 'social', 'newspaper', 'ended'];
+const ALL_SCREENS = ['idle', 'event', 'cctv', 'evidence', 'missing', 'social', 'newspaper', 'reveal', 'ended'];
+
+let currentScreen = 'idle';
+let lastEventKey = '';
+let lastEventType = '';
 
 function showScreen(name) {
+  currentScreen = name;
   ALL_SCREENS.forEach(s => {
     const el = document.getElementById(`${s}-screen`);
     if (el) el.classList.toggle('active', s === name);
@@ -943,16 +1025,15 @@ function handleMessage(msg) {
   const { type, payload } = msg;
   switch (type) {
     case 'state':
-      if (!payload) return;
-      if (payload.status === 'paused')  showPaused(true);
-      if (payload.status === 'active')  showPaused(false);
-      if (payload.status === 'ended')   showEnded();
+      showPaused(payload?.status === 'paused');
+      // No session yet, or still setting up: show the waiting screen
+      if (!payload || payload.status === 'setup') showIdle();
+      // Keep the reveal on screen when the night ends
+      if (payload?.status === 'ended' && lastEventType !== 'reveal') showEnded();
       break;
     case 'screen_update':
-      showEvent(payload);
-      break;
-    case 'event_fired':
-      if (payload.screenEvent) showEvent(payload.screenEvent);
+      if (payload) showEvent(payload);
+      else showIdle();
       break;
     case 'call':
       showCallBanner(payload.callerName, payload.guestName);
@@ -961,6 +1042,11 @@ function handleMessage(msg) {
 }
 
 function showEvent(evt) {
+  const key = JSON.stringify(evt);
+  if (key === lastEventKey) return;
+  lastEventKey = key;
+  lastEventType = evt.type;
+  if (evt.type === 'reveal') { showReveal(evt); return; }
   transition(() => {
     const meta = TYPE_MAP[evt.type] ?? TYPE_MAP.announcement;
     const screenName = meta.screen;
@@ -1028,9 +1114,78 @@ function showEvent(evt) {
     }
 
     showScreen(screenName);
-    document.getElementById('ended-screen').classList.remove('active');
   });
 }
+
+function showIdle() {
+  lastEventKey = '';
+  lastEventType = '';
+  if (currentScreen !== 'idle') transition(() => showScreen('idle'));
+}
+
+// Drumroll: teaser, 3-2-1 countdown, then the name lands and the explanation fades in
+let revealTimers = [];
+function showReveal(evt) {
+  revealTimers.forEach(clearTimeout);
+  revealTimers = [];
+  const $ = (id) => document.getElementById(id);
+  transition(() => {
+    $('reveal-teaser').textContent = evt.title || 'והרוצח הוא...';
+    $('reveal-name').textContent = evt.suspect || '';
+    $('reveal-role').textContent = evt.sub || '';
+    // Scenario texts use WhatsApp *bold* markers; drop them on the TV
+    $('reveal-script').textContent = (evt.body || '').replace(/\*([^*\n]+)\*/g, '$1').replace(/\n{3,}/g, '\n\n');
+    ['reveal-name', 'reveal-role', 'reveal-script'].forEach(id => { $(id).hidden = true; });
+    $('reveal-name').classList.remove('in');
+    $('reveal-count').textContent = '';
+    showScreen('reveal');
+  });
+  [3, 2, 1].forEach((n, i) => {
+    revealTimers.push(setTimeout(() => { $('reveal-count').textContent = n; beep(220 + i * 60, 0.15); }, 2500 + i * 1000));
+  });
+  revealTimers.push(setTimeout(() => {
+    $('reveal-count').textContent = '';
+    $('reveal-name').hidden = false;
+    $('reveal-name').classList.add('in');
+    beep(110, 0.8);
+  }, 5500));
+  revealTimers.push(setTimeout(() => {
+    $('reveal-role').hidden = false;
+    $('reveal-script').hidden = false;
+    $('reveal-role').classList.add('fade-in');
+    $('reveal-script').classList.add('fade-in');
+  }, 6500));
+}
+
+// Tiny Web Audio stinger; browsers allow sound only after the first click on the page
+let audioCtx = null;
+function beep(freq, seconds) {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + seconds);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + seconds);
+}
+
+// Click once: full screen, sound on, and keep the TV from sleeping
+let wakeLock = null;
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+}
+document.addEventListener('click', () => {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch {}
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  keepAwake();
+  document.getElementById('fullscreen-hint').hidden = true;
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wakeLock) keepAwake();
+});
 
 function transition(fn) {
   const overlay = document.getElementById('transition-overlay');
@@ -1046,7 +1201,7 @@ function showPaused(isPaused) {
 }
 
 function showEnded() {
-  transition(() => { showScreen('ended'); });
+  if (currentScreen !== 'ended') transition(() => { showScreen('ended'); });
 }
 
 function showCallBanner(callerName, recipientName) {

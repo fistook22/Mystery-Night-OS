@@ -4,7 +4,9 @@
   "description": "Live AI-orchestrated mystery dinner experience platform",
   "scripts": {
     "start": "ts-node src/server.ts",
-    "dev": "nodemon --exec ts-node src/server.ts"
+    "dev": "node --watch -r ts-node/register src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node -r ts-node/register test/full-night.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -12,6 +14,9 @@
     "typescript": "~5.4.5"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.1.0"
   }
 }

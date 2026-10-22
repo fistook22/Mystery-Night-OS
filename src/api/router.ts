@@ -1,116 +1,93 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { handleHostStart } from "./host";
-import { handleNext, handlePause, handleResume, handleWildcard } from "./controls";
+import type { SSERole } from "../types";
+import * as host from "./host";
 import { handleSSE } from "./sse";
-import { handleWhatsAppWebhook } from "./webhook";
-import { handleOnboard } from "./onboard";
+import { handleWhatsAppVerify, handleWhatsAppWebhook } from "./webhook";
+import { guestView } from "./guest";
+import { runPreflight } from "./preflight";
 import { serveStatic } from "./static";
-import { listScenarios } from "../services/scenario";
+import { ApiError, isHost, json, lanUrls, publicUrl, readJson } from "./util";
+import { listScenarios, loadScenario } from "../services/scenario";
 import { stateManager } from "../services/state";
+import { businessNumber, inviteTemplateName, isWhatsAppConfigured } from "../services/whatsapp";
 
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
-  });
-  res.end(payload);
-}
+const PORT = parseInt(process.env.PORT ?? "3000", 10);
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => resolve(body));
-    req.on("error", reject);
-  });
-}
+type Handler = (body: any) => unknown;
+
+// POST /api/host/<action>
+const HOST_ACTIONS: Record<string, Handler> = {
+  setup: host.setup,
+  invite: host.invite,
+  brief: host.brief,
+  start: host.start,
+  next: host.next,
+  pause: host.pause,
+  resume: host.resume,
+  wildcard: host.wildcard,
+  auto: host.setAutoAdvance,
+  reset: host.reset,
+  "test-message": host.testMessage,
+};
 
 export async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
-  const pathname = url.pathname;
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  const { pathname } = url;
   const method = req.method ?? "GET";
 
-  // CORS preflight
-  if (method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    });
-    res.end();
-    return;
-  }
-
   try {
-    // SSE streams
+    if (pathname === "/api/health") return json(res, 200, { ok: true });
+
+    if (pathname === "/api/config" && method === "GET") {
+      return json(res, 200, {
+        pinRequired: !!process.env.HOST_PIN,
+        publicUrl: publicUrl(),
+        lanUrls: lanUrls(PORT),
+        whatsapp: { configured: isWhatsAppConfigured(), template: inviteTemplateName() ?? null, joinNumber: businessNumber() ?? null },
+      });
+    }
+
     if (pathname === "/api/events" && method === "GET") {
-      const role = (url.searchParams.get("role") as "host" | "screen") ?? "host";
-      handleSSE(req, res, role);
-      return;
+      const role = (url.searchParams.get("role") ?? "screen") as SSERole;
+      if (role === "host" && !isHost(req, url)) throw new ApiError(401, "Wrong PIN");
+      if (!["host", "screen", "guest"].includes(role)) throw new ApiError(400, "Unknown role");
+      return handleSSE(req, res, role, url.searchParams.get("token") ?? undefined);
     }
 
-    // WhatsApp webhook
     if (pathname === "/api/webhook/whatsapp") {
-      if (method === "GET") {
-        const { handleWhatsAppVerify } = await import("./webhook");
-        handleWhatsAppVerify(req, res, url);
-        return;
+      if (method === "GET") return handleWhatsAppVerify(res, url);
+      if (method === "POST") return await handleWhatsAppWebhook(req, res);
+    }
+
+    const guestMatch = pathname.match(/^\/api\/guest\/([0-9a-f]{8})$/i);
+    if (guestMatch && method === "GET") return json(res, 200, guestView(guestMatch[1].toLowerCase()));
+
+    if (pathname === "/api/scenarios" && method === "GET") return json(res, 200, listScenarios());
+
+    // ── Host-only below ──
+    if (pathname.startsWith("/api/")) {
+      if (!isHost(req, url)) throw new ApiError(401, "Wrong PIN");
+
+      const scenarioMatch = pathname.match(/^\/api\/scenarios\/([a-z0-9-]+)$/i);
+      if (scenarioMatch && method === "GET") return json(res, 200, loadScenario(scenarioMatch[1]));
+
+      if (pathname === "/api/state" && method === "GET") return json(res, 200, stateManager.getState());
+      if (pathname === "/api/preflight" && method === "GET") return json(res, 200, await runPreflight());
+
+      const action = pathname.match(/^\/api\/host\/([a-z-]+)$/)?.[1];
+      if (action && method === "POST" && HOST_ACTIONS[action]) {
+        return json(res, 200, await HOST_ACTIONS[action](await readJson(req)));
       }
-      if (method === "POST") {
-        const body = await readBody(req);
-        await handleWhatsAppWebhook(req, res, JSON.parse(body));
-        return;
-      }
+      throw new ApiError(404, "Unknown API route");
     }
 
-    // API routes
-    if (pathname === "/api/scenarios" && method === "GET") {
-      json(res, 200, listScenarios());
-      return;
-    }
-
-    if (pathname === "/api/state" && method === "GET") {
-      json(res, 200, stateManager.getState() ?? { status: "idle" });
-      return;
-    }
-
-    if (pathname === "/api/host/start" && method === "POST") {
-      const body = await readBody(req);
-      await handleHostStart(req, res, JSON.parse(body));
-      return;
-    }
-
-    if (pathname === "/api/host/onboard" && method === "POST") {
-      const body = await readBody(req);
-      await handleOnboard(req, res, JSON.parse(body));
-      return;
-    }
-
-    if (pathname === "/api/host/next" && method === "POST") {
-      await handleNext(req, res);
-      return;
-    }
-
-    if (pathname === "/api/host/pause" && method === "POST") {
-      await handlePause(req, res);
-      return;
-    }
-
-    if (pathname === "/api/host/resume" && method === "POST") {
-      await handleResume(req, res);
-      return;
-    }
-
-    if (pathname === "/api/host/wildcard" && method === "POST") {
-      await handleWildcard(req, res);
-      return;
-    }
-
-    // Static files and HTML pages
-    await serveStatic(req, res, pathname);
+    serveStatic(res, pathname);
   } catch (err) {
+    if (res.headersSent) return;
+    if (err instanceof ApiError) return json(res, err.status, { error: err.message });
+    const message = (err as Error).message ?? "Internal server error";
     console.error("[Router] Error:", err);
-    json(res, 500, { error: "Internal server error" });
+    // "No active session" and scenario problems are things the host can act on
+    json(res, /No active session|Scenario/.test(message) ? 400 : 500, { error: message });
   }
 }
