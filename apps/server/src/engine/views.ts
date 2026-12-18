@@ -146,7 +146,7 @@ export function guestView(game: Game, guest: GuestRow): GuestView {
         costume: ch.costume,
       },
       missions: story.missions
-        .filter((m) => m.character === ch.id && Game.ruleMet(m.unlock, c))
+        .filter((m) => m.character === ch.id && Game.missionVisible(c, m))
         .map((m) => m.text),
     },
     cast: castOf(c, guests),
@@ -271,7 +271,12 @@ export function tvView(game: Game, sessionId: string, links: Links): TvView {
   });
 }
 
-export function hostView(game: Game, sessionId: string, links: Links): HostView {
+export function hostView(
+  game: Game,
+  sessionId: string,
+  links: Links,
+  gmBrain: 'claude' | 'rules' | 'off' = 'off',
+): HostView {
   const c = game.ctx(sessionId);
   const guests = game.repo.guests(sessionId);
   const accusations = game.repo.accusations(sessionId);
@@ -304,6 +309,19 @@ export function hostView(game: Game, sessionId: string, links: Links): HostView 
         ? finaleView(c, c.story, guests, accusations)
         : null,
     notifications: notifications(game, sessionId, 20),
+    gm: {
+      mode: c.session.gm_mode,
+      brain: gmBrain,
+      // Summaries only: no message texts (those belong to the guest who got them).
+      log: game.repo
+        .events(sessionId, 'gm', 8)
+        .map((e) => {
+          const p = e.payload as { ok: boolean; tool: string; gameMin: number };
+          return { minute: Math.floor(p.gameMin), ok: p.ok, tool: p.tool };
+        })
+        .filter((x) => x.ok),
+      aiCostUsd: Math.round(game.repo.aiCost(sessionId).total * 100) / 100,
+    },
     stickers: [...new Set(c.story.clues.flatMap((k) => (k.unlock.type === 'qr' ? [k.unlock.code] : [])))].map(
       (code, i) => ({
         label: `מדבקה ${i + 1}`,

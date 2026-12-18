@@ -144,6 +144,13 @@ export interface HostView {
   votes: { cast: number; of: number };
   finale: FinaleView | null;
   notifications: Notification[];
+  /** The AI game master: on/off, which brain runs, and its recent moves (no spoilers). */
+  gm: {
+    mode: 'auto' | 'off';
+    brain: 'claude' | 'rules' | 'off';
+    log: { minute: number; ok: boolean; tool: string }[];
+    aiCostUsd: number;
+  };
   /** Printable QR stickers to hide around the house (labels carry no spoilers). */
   stickers: { label: string; url: string }[];
 }

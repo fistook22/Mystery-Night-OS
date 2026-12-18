@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "sim": "tsx src/sim/simulate.ts"
+    "sim": "tsx src/sim/simulate.ts",
+    "eval": "tsx src/evals/run.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",

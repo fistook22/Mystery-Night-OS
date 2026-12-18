@@ -25,7 +25,8 @@ npm run dev              # server on :3000, web app on :5173
 | `npm run lint` | ESLint |
 | `npm run build` | Production build of the web app (served by the server) |
 | `npm start` | Run the server (serves `apps/web/dist` if built) |
-| `npm run sim` | Play a whole party headless with bots and a fake clock |
+| `npm run sim` | Play a whole party headless with bots and a fake clock (`npm run sim -- 7 passive rules` lets the game master run an idle table) |
+| `npm run eval` | AI eval suite: red team, consistency, game master pacing (`-- --offline` needs no API key) |
 | `node scripts/e2e-party.mjs` | Play a party in a real browser (host, TV, phone) with screenshots |
 
 ## Play a test party
@@ -33,7 +34,7 @@ npm run dev              # server on :3000, web app on :5173
 1. `npm run build && npm start`, then open http://localhost:3000 and press "צרו ערב חדש".
 2. The host console shows the invite link/QR. Open it on 6+ phones (or browser tabs), and open the TV link on a big screen.
 3. Press "התחלת הערב". The story runs on its own clock (about 150 minutes); the host can pause, hint and skip.
-4. Without `ANTHROPIC_API_KEY`, characters answer with scripted replies; with a key they are played by Claude.
+4. Without `ANTHROPIC_API_KEY`, characters answer with scripted replies and the game master uses fixed pacing rules; with a key both are played by Claude.
 
 ## Layout
 

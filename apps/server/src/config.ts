@@ -13,7 +13,14 @@ const Config = z.object({
   DATABASE_PATH: z.string().default('data/mystery-night.db'),
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_MODEL: z.string().default('claude-opus-5'),
-  ANTHROPIC_FAST_MODEL: z.string().default('claude-haiku-4-5'),
+  /** Model for the game master; defaults to ANTHROPIC_MODEL. */
+  ANTHROPIC_GM_MODEL: z.string().optional(),
+  /** Cheap model for classification and eval grading. */
+  ANTHROPIC_FAST_MODEL: z.string().default('claude-haiku-5-5'),
+  /** AI spend cap per party (USD). Over it, characters use scripted replies and the game master uses rules. */
+  AI_SESSION_BUDGET_USD: z.coerce.number().positive().default(3),
+  /** Set to "off" to disable the game master everywhere. */
+  GM: z.enum(['on', 'off']).default('on'),
   NLPEARL_API_KEY: z.string().optional(),
 });
 

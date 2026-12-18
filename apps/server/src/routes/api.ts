@@ -6,17 +6,24 @@ import type { GuestRow, SessionRow } from '../db/repo.js';
 import { Game, GameError, PLAYER_TYPES } from '../engine/game.js';
 import { guestView, hostView, tvView, type Links } from '../engine/views.js';
 import type { Hub } from '../realtime/hub.js';
+import type { GameMaster } from '../gm/master.js';
 
 type Auth =
   { role: 'host' | 'tv'; session: SessionRow } | { role: 'guest'; session: SessionRow; guest: GuestRow };
 
-export function registerApi(app: FastifyInstance, game: Game, hub: Hub, links: Links): void {
+export function registerApi(
+  app: FastifyInstance,
+  game: Game,
+  hub: Hub,
+  links: Links,
+  gm: GameMaster | null = null,
+): void {
   const render = (a: Auth): View =>
     a.role === 'guest'
       ? guestView(game, a.guest)
       : a.role === 'tv'
         ? tvView(game, a.session.id, links)
-        : hostView(game, a.session.id, links);
+        : hostView(game, a.session.id, links, gm ? gm.brainFor(a.session.id).name : 'off');
 
   function auth(req: FastifyRequest, role?: Auth['role']): Auth {
     const header = req.headers.authorization;
@@ -59,7 +66,7 @@ export function registerApi(app: FastifyInstance, game: Game, hub: Hub, links: L
       })
       .parse(req.body ?? {});
     const s = game.createSession(body);
-    return { hostToken: s.host_token, links: hostView(game, s.id, links).links };
+    return { hostToken: s.host_token, links: hostView(game, s.id, links, 'off').links };
   });
 
   app.get('/api/join/:code', async (req) => {
@@ -128,6 +135,13 @@ export function registerApi(app: FastifyInstance, game: Game, hub: Hub, links: L
     else if (action === 'hint') result = game.hint(id);
     else game.end(id);
     return { ok: true, result };
+  });
+
+  app.post('/api/host/gm', async (req) => {
+    const a = auth(req, 'host');
+    const body = z.object({ mode: z.enum(['auto', 'off']) }).parse(req.body);
+    game.setGmMode(a.session.id, body.mode);
+    return { ok: true };
   });
 
   app.patch('/api/host/setup', async (req) => {

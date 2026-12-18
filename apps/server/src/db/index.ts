@@ -70,6 +70,23 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX events_session ON events (session_id, id);
   `,
+  // Phase 4: AI game master and per-session AI cost tracking.
+  `
+  ALTER TABLE sessions ADD COLUMN gm_mode TEXT NOT NULL DEFAULT 'auto'; -- 'auto' | 'off'
+  CREATE TABLE ai_usage (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id         TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind               TEXT NOT NULL,            -- 'npc' | 'gm'
+    model              TEXT NOT NULL,
+    input_tokens       INTEGER NOT NULL,
+    output_tokens      INTEGER NOT NULL,
+    cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd           REAL NOT NULL,
+    at                 INTEGER NOT NULL
+  );
+  CREATE INDEX ai_usage_session ON ai_usage (session_id);
+  `,
 ];
 
 export function openDb(file: string): DB {

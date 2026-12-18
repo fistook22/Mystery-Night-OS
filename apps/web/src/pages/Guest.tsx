@@ -22,7 +22,9 @@ export function Guest({ token }: { token: string }) {
   const [tab, setTab] = useState<Tab>('file');
   const seen = useRef<Record<Tab, number>>({ file: 0, evidence: 0, social: 0, contacts: 0, case: 0 });
 
-  useEffect(() => guestToken.set(token), [token]);
+  useEffect(() => {
+    guestToken.set(token);
+  }, [token]);
 
   const v = live.view;
   const counts = useMemo(
@@ -314,7 +316,9 @@ function ContactsTab({ token, contacts }: { token: string; contacts: ContactView
   const end = useRef<HTMLDivElement>(null);
   const c = contacts.find((x) => x.id === open);
 
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [c?.messages.length, pending]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [c?.messages.length, pending]);
 
   if (!contacts.length) return <Empty text="קו החקירה עוד לא נפתח." />;
   if (!c)

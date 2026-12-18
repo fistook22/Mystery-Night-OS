@@ -95,6 +95,11 @@ export const Clue = z.object({
   hint: z.string().optional(),
   /** Earliest game minute at which the hint makes sense (e.g. after the fake is discovered). */
   hintFromMin: z.number().min(0).default(0),
+  /**
+   * Earliest game minute at which the game master may release this clue early (for a stuck
+   * table). Omitted = the game master can never release it; only its own unlock rule can.
+   */
+  gmReleaseFromMin: z.number().min(0).optional(),
 });
 export type Clue = z.infer<typeof Clue>;
 
@@ -162,7 +167,26 @@ export const Mission = z.object({
   character: Id,
   text: z.string(),
   unlock: UnlockRule,
+  /** Earliest game minute at which the game master may hand this mission out early. */
+  gmFromMin: z.number().min(0).optional(),
 });
+
+/** Pacing rules for the AI game master. The engine enforces them on every tool call. */
+export const GmRules = z.object({
+  /** How often the game master looks at the table (game minutes). */
+  intervalMin: z.number().positive().default(5),
+  /** Minimum game minutes between two hints. */
+  hintCooldownMin: z.number().min(0).default(8),
+  /** Minimum game minutes between two in-character messages to the same guest. */
+  messageCooldownMin: z.number().min(0).default(10),
+  /** The table counts as stuck after this many game minutes without a new clue. */
+  stuckAfterMin: z.number().positive().default(12),
+  /** The game master may pull the next beat forward by at most this many minutes. */
+  pullBeatMaxMin: z.number().min(0).default(5),
+  /** Hard cap on game master actions per party. */
+  maxActions: z.number().int().positive().default(40),
+});
+export type GmRules = z.infer<typeof GmRules>;
 
 export const Story = z.object({
   id: Id,
@@ -198,7 +222,13 @@ export const Story = z.object({
     explanation: z.string(),
     /** Template for the final riddle; {hidingPlace} is filled from the host's setup. */
     finaleRiddle: z.string(),
+    /**
+     * Phrases only the solution contains. The output guard blocks any AI text (NPC replies,
+     * game master messages) containing one of them before the finale.
+     */
+    leakPhrases: z.array(z.string()).default([]),
   }),
+  gm: GmRules.default({}),
   accusation: z.object({ prompt: z.string(), maxSuspects: z.number().int().positive() }),
   awards: z.array(z.object({ id: Id, title: z.string(), description: z.string() })),
 });

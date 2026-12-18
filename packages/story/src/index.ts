@@ -65,6 +65,38 @@ export function lintStory(story: Story): string[] {
       `solution: no clue points to culprit "${c}"`,
     );
   }
+  // Game master rules: only whole-table clues can be released early, and never before the
+  // table could have looked for them.
+  for (const c of story.clues) {
+    if (c.gmReleaseFromMin === undefined) continue;
+    need(c.audience === 'all', `clue ${c.id}: game master can only release clues for the whole table`);
+    need(
+      c.gmReleaseFromMin >= c.hintFromMin,
+      `clue ${c.id}: gmReleaseFromMin (${c.gmReleaseFromMin}) is before hintFromMin (${c.hintFromMin})`,
+    );
+  }
+  const finaleAt = story.beats.find((b) => b.finale)?.atMin ?? Infinity;
+  for (const m of story.missions)
+    if (m.gmFromMin !== undefined)
+      need(m.gmFromMin < finaleAt, `mission ${m.id}: gmFromMin is after the finale`);
+
+  // Leak phrases must never occur in content guests can legitimately see before the finale,
+  // or the output guard would block characters from repeating it.
+  const publicText = normalizeForGuard(
+    JSON.stringify([
+      story.premise,
+      story.clues,
+      story.npcs,
+      story.feed,
+      story.stream,
+      story.dms,
+      story.beats.filter((b) => !b.finale),
+      story.characters.map((c) => [c.name, c.publicIntro, c.bio]),
+    ]),
+  );
+  for (const p of story.solution.leakPhrases)
+    need(!publicText.includes(normalizeForGuard(p)), `leak phrase "${p}" appears in public content`);
+
   const core = story.characters.filter((c) => c.core).length;
   need(core <= story.minPlayers, `story needs ${core} core characters but minPlayers is ${story.minPlayers}`);
   need(
@@ -82,6 +114,20 @@ export function lintStory(story: Story): string[] {
   for (const u of used) need(keys.has(u) || u === 'hidingPlace', `unknown placeholder {${u}}`);
 
   return problems;
+}
+
+/**
+ * Normalizes text for leak matching: lower case, one kind of geresh/apostrophe/quote,
+ * Hebrew niqqud removed, whitespace collapsed.
+ */
+export function normalizeForGuard(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u0591-\u05C7]/g, '')
+    .replace(/[׳'’`´]/g, "'")
+    .replace(/[״"“”]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Replace {placeholders} from the skin in every string of a value (deep). */

@@ -109,6 +109,7 @@ export function Host({ token }: { token: string }) {
               </p>
             )}
           </div>
+          <GmCard v={v} token={token} />
           <div className="card">
             <h2>שלבי הערב</h2>
             <div className="beats">
@@ -151,6 +152,61 @@ export function Host({ token }: { token: string }) {
             </button>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+const GM_LABELS: Record<string, string> = {
+  send_hint: '💡 שלח רמז לשולחן',
+  release_clue: '🔍 שחרר ראיה',
+  assign_mission: '🤫 נתן משימה סודית',
+  message_as_character: '💬 דמות שלחה הודעה',
+  place_call: '📞 דמות התקשרה',
+  trigger_event: '⏩ הקדים שלב',
+};
+
+/** The AI game master: on/off and what it did lately. Never shows message texts. */
+function GmCard({ v, token }: { v: HostView; token: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = v.gm.mode === 'auto';
+  async function toggle() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api('POST', '/api/host/gm', { token, body: { mode: on ? 'off' : 'auto' } });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="card stack">
+      <div className="row">
+        <h2 className="grow">מנחה המשחק</h2>
+        <button className="btn" disabled={busy} onClick={toggle}>
+          {on ? 'פעיל · לכיבוי' : 'כבוי · להפעלה'}
+        </button>
+      </div>
+      <p className="muted" style={{ fontSize: 14 }}>
+        {!on
+          ? 'המנחה כבוי. הסיפור ממשיך לרוץ לפי השעון, ואתם שולטים ברמזים.'
+          : v.gm.brain === 'claude'
+            ? 'המנחה (AI) עוקב אחרי השולחן ונכנס רק כשצריך.'
+            : 'המנחה עובד לפי כללי קצב קבועים (בלי AI).'}
+      </p>
+      {error && <p className="error">{error}</p>}
+      {v.gm.log.length > 0 && (
+        <div className="stack">
+          {[...v.gm.log].reverse().map((l, i) => (
+            <div key={i} className="row" style={{ fontSize: 14 }}>
+              <span className="grow">{GM_LABELS[l.tool] ?? l.tool}</span>
+              <span className="muted ltr">{fmtClock(l.minute)}</span>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

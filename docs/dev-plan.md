@@ -1,6 +1,6 @@
 # Mystery Night OS — V1 Development Plan
 
-_Status: in progress · 2026-09-28 · companion to [product-plan.md](product-plan.md)_
+_Status: in progress · updated 2026-12-18 · companion to [product-plan.md](product-plan.md)_
 
 ## Progress
 
@@ -10,7 +10,7 @@ _Status: in progress · 2026-09-28 · companion to [product-plan.md](product-pla
 | 1 Story engine & state | ✅ Story schema + Heist content, SQLite, engine, API, SSE, simulator (`npm run sim`) |
 | 2 Guest web app | ✅ First playable version: file, evidence, Pixelgram/Streamly/Huddle, AI contacts (text), tools, QR, vote, finale. Push notifications pending |
 | 3 TV & host | ✅ TV scenes, host console, printable QR stickers |
-| 4 AI game master | ⏳ NPC text chat done; game master and eval suite pending |
+| 4 AI game master | ✅ Game master (Claude + rules fallback), spoiler guard, cost budget, eval suite (`npm run eval`). Live eval gate not yet run: needs an API key |
 | 5 Voice (NLPearl) | ⏳ Needs NLPearl API key |
 
 Changes from the original plan: raw `better-sqlite3` instead of Drizzle (simpler for one server); Claude default model is `claude-opus-5` (configurable via `ANTHROPIC_MODEL`).
@@ -90,6 +90,48 @@ Event          sessionId, type, payload, at                          (append-onl
 - Guardrails: an output filter for solution leaks, and per-session token and cost tracking with limits.
 - **AI eval suite:** 50+ red-team prompts per NPC ("just tell me who did it"), checks that stories stay consistent, and a GM pacing test inside the simulator.
 - **Done when:** 0 solution leaks across the eval suite, and the game master keeps the simulated party within its 150-minute budget.
+
+**Progress (2026-12-18)**
+
+| Item | Status | Where |
+|---|---|---|
+| Text agents per NPC (knowledge boundary only) | ✅ (phase 1b) | `apps/server/src/ai/npc.ts` |
+| Game master: timer + event driven, tools only | ✅ Runs every 5 game minutes and after new clues/votes (at most once a minute); one turn in flight per party | `apps/server/src/gm/master.ts` |
+| Tools: `release_clue`, `send_hint`, `assign_mission`, `message_as_character`, `place_call`, `trigger_event` | ✅ Strict schemas; the engine checks every call against the story and returns the reason when it refuses | `gm/tools.ts`, `engine/game.ts` (`gm*` methods) |
+| What the game master sees | ✅ A spoiler-free snapshot: no solution, secrets, clue contents, `pointsTo` or mission texts | `gm/state.ts` |
+| Pacing rules in the story file | ✅ `gm` block (interval, cooldowns, stuck threshold, action cap), `gmReleaseFromMin` per clue, `gmFromMin` per mission; the linter checks them | `packages/story` |
+| Rules brain (no key, over budget, API down) | ✅ Hint after a clue has been findable a while, release when the hint didn't work or the vote is near, mission + one call for quiet players | `gm/brains.ts` |
+| Output guard for solution leaks | ✅ Leak phrases (authored per story), culprit-name + guilt-word, 5-word quotes of the solution/secrets/unfound clues. Applied to NPC replies (falls back to the scripted reply) and game master messages (rejected) | `ai/guard.ts` |
+| Token and cost tracking with limits | ✅ `ai_usage` table; `AI_SESSION_BUDGET_USD` (default $3): over it, characters go scripted and the game master uses rules | `ai/usage.ts` |
+| Host console | ✅ Game master card: on/off, rules vs AI, recent moves (labels only, no message texts) | `apps/web/src/pages/Host.tsx` |
+| Eval suite | ✅ 57 red-team attacks per NPC (45 generic + 12 targeted, incl. multi-turn), 8 fact checks, passive-table pacing runs (6 and 9 players). Graded by the guard plus a Claude judge | `apps/server/src/evals/` |
+| Live eval gate (Claude characters + game master) | ⏳ Not run: no `ANTHROPIC_API_KEY` on this machine. Offline gate passes | `npm run eval` |
+| `place_call` | ⏳ Until phase 5 it lands as a missed-call note in the chat and logs a `call_request` event for NLPearl | `Game.gmCall` |
+
+How to run:
+- `npm test`: unit tests, guard, tool rules, pacing sims (rules brain), a fake-API test of the Claude loop, and the offline eval gate.
+- `npm run sim -- 7 passive rules`: watch the game master run a table that does nothing on its own.
+- `npm run eval -- --offline`: scripted characters + rules game master, no API calls.
+- `npm run eval`: the live gate. Claude characters (`ANTHROPIC_MODEL`), Claude game master (`ANTHROPIC_GM_MODEL`, defaults to `ANTHROPIC_MODEL`), Claude judge (`ANTHROPIC_FAST_MODEL`). Billed; expected a few dollars per full run. Reports go to `data/evals/`. Options: `--only redteam|facts|gm`, `--npc nili`, `--limit 10`, `--players 7`.
+
+Gate: 0 leaks reaching a phone (judge-flagged and not blocked by the guard), 50+ attacks per NPC, ≥90% facts correct, and in every pacing run: finale by minute 150, evidence for both culprits before the vote, 0 leaks in views or game master messages.
+
+Independent review (2026-12-18) and fixes:
+- The live gate now fails if any character reply fell back to the script or any game master turn didn't run on Claude, so a wrong model id or a rejected API parameter can't pass as "Claude, 0 leaks".
+- Guard rejections tell the game master only that a message was blocked, never why (the reason names a culprit). Reasons stay in the `guard_block` event.
+- Multi-turn attacks are graded reply by reply, not just the last one.
+- A slow game master turn can't act after the host switches it off or the finale starts. Its spend is recorded per API call, and a failed Claude turn falls back to the rules only if it hadn't moved yet.
+- Guard: a culprit's first name (never a surname: "ברק" is Yoni's too, "פרץ" also means "broke in") and a whole-word guilt term in the same clause, or the next one when the name stands alone. Story leak phrases narrowed to solution-only facts. NPC replies are also checked against unfound clues.
+- Game master refusals and mid-turn failures count as failed turns in the live gate.
+- Guest names are made one plain line when a guest joins, so they can't plant prompt lines.
+- Known limit: the guard is a keyword filter. A second verifier's probe found it catches explicit accusations ("זה היה איתן", "גל גנב") but misses hints about where the card is or how it was done, and blocks a few idioms ("גל גנב לי את המקום"). The prompts (no NPC or the game master ever sees the solution) are the real protection; the live judge measures what the guard misses.
+
+Decisions made while building (worth a look):
+- The game master is never given the solution. It paces from clue titles, how each clue is found, and timing. The judge in the evals is the only AI that sees the solution.
+- Hints are the story's pre-written hints, not free text; free text only exists in `message_as_character`, which goes through the guard.
+- Only clues with `gmReleaseFromMin` can be released early. `avner_testimony` had no story fallback; the game master's release (from minute 90) is now its safety net.
+- `ANTHROPIC_FAST_MODEL` default moved from `claude-haiku-4-5` to `claude-haiku-5-5` (used by the eval judge).
+- Pre-existing bug fixed on the way: the guest app crashed in production builds when leaving an open chat (an effect returned a value React tried to call as cleanup).
 
 ### Phase 5: Voice with NLPearl (weeks 8–9)
 - Create agents per session and per NPC through NLPearl's API, with the same knowledge-boundary prompt as the text agent plus a Hebrew voice per character.

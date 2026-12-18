@@ -1,5 +1,7 @@
-import { applySkin, getStory, type Beat, type Story, type UnlockRule } from '@mn/story';
+import { applySkin, getStory, type Beat, type Clue, type Npc, type Story, type UnlockRule } from '@mn/story';
 import type { GuestRow, Repo, SessionRow, UnlockRow } from '../db/repo.js';
+import { guardText } from '../ai/guard.js';
+import { fallbackReply } from '../ai/npc.js';
 
 export type Now = () => number;
 
@@ -38,6 +40,7 @@ export interface Ctx {
   unlocks: UnlockRow[];
   clues: Set<string>;
   beats: Set<string>;
+  missions: Set<string>;
   firedBeats: Beat[];
 }
 
@@ -77,6 +80,7 @@ export class Game {
       unlocks,
       clues: new Set(unlocks.filter((u) => u.kind === 'clue').map((u) => u.item_id)),
       beats,
+      missions: new Set(unlocks.filter((u) => u.kind === 'mission').map((u) => u.item_id)),
       firedBeats: story.beats.filter((b) => beats.has(b.id)),
     };
   }
@@ -99,6 +103,27 @@ export class Game {
 
   static voteOpen(c: Ctx): boolean {
     return c.firedBeats.some((b) => b.openVote);
+  }
+
+  /** A clue the table could find right now by itself (so a hint toward it makes sense). */
+  static findable(c: Ctx, k: Clue): boolean {
+    if (c.clues.has(k.id) || c.elapsedMin < k.hintFromMin) return false;
+    const r = k.unlock;
+    return r.type === 'qr' || r.type === 'answer' || (r.type === 'npc' && Game.openContacts(c).has(r.npc));
+  }
+
+  static missionVisible(c: Ctx, m: Story['missions'][number]): boolean {
+    return Game.ruleMet(m.unlock, c) || c.missions.has(m.id);
+  }
+
+  /** Game minute of the most recent event of a type (its payload carries gameMin), or -Infinity. */
+  lastEventMin(sessionId: string, type: string, match?: (p: Record<string, unknown>) => boolean): number {
+    const events = this.repo.events(sessionId, type, 200);
+    for (let i = events.length - 1; i >= 0; i--) {
+      const p = events[i]!.payload as Record<string, unknown>;
+      if (typeof p.gameMin === 'number' && (!match || match(p))) return p.gameMin;
+    }
+    return -Infinity;
   }
 
   // ── Host actions ─────────────────────────────────────────────────────────
@@ -179,19 +204,10 @@ export class Game {
   /** Nudge the table toward the earliest clue they could find now but haven't. */
   hint(sessionId: string): string | null {
     const c = this.ctx(sessionId);
-    const contacts = Game.openContacts(c);
-    const clue = c.story.clues.find(
-      (k) =>
-        k.hint &&
-        !c.clues.has(k.id) &&
-        c.elapsedMin >= k.hintFromMin &&
-        (k.unlock.type === 'qr' ||
-          k.unlock.type === 'answer' ||
-          (k.unlock.type === 'npc' && contacts.has(k.unlock.npc))),
-    );
+    const clue = c.story.clues.find((k) => k.hint && Game.findable(c, k));
     if (!clue?.hint) return null;
     const now = this.now();
-    this.repo.event(sessionId, 'hint', { clue: clue.id }, now);
+    this.repo.event(sessionId, 'hint', { clue: clue.id, by: 'host', gameMin: c.elapsedMin }, now);
     this.notify(sessionId, `💡 רמז: ${clue.hint}`);
     return clue.hint;
   }
@@ -214,7 +230,7 @@ export class Game {
     if (!characterId) throw new GameError(409, 'כל הדמויות תפוסות');
     const guest = this.repo.addGuest({
       sessionId: s.id,
-      name: name.trim().slice(0, 40),
+      name: oneLine(name),
       characterId,
       playerType,
       now: this.now(),
@@ -281,7 +297,7 @@ export class Game {
     });
     this.out.changed(c.session.id);
 
-    const reply = await this.replier({
+    let reply = await this.replier({
       story: c.story,
       session: c.session,
       guest,
@@ -289,6 +305,24 @@ export class Game {
       history,
       text: clean,
     });
+    // Second line of defence: nothing that spoils the solution reaches a phone.
+    const skin = c.story.skins[c.session.skin] ?? {};
+    const skinnedNpc = applySkin(npc, skin);
+    const verdict = guardText({
+      story: applySkin(c.story, skin),
+      text: reply,
+      allowed: npcCorpus(skinnedNpc),
+      forbidden: lockedClueText(c, applySkin(c.story, skin)),
+    });
+    if (!verdict.ok) {
+      this.repo.event(
+        c.session.id,
+        'guard_block',
+        { source: `npc:${npcId}`, guest: guest.id, reasons: verdict.reasons, text: reply },
+        this.now(),
+      );
+      reply = fallbackReply(skinnedNpc, clean);
+    }
     this.repo.addMessage({
       sessionId: c.session.id,
       guestId: guest.id,
@@ -327,6 +361,197 @@ export class Game {
       throw new GameError(400, 'Invalid suspects');
     }
     this.repo.accuse(c.session.id, guest.id, unique, this.now());
+    this.out.changed(c.session.id);
+  }
+
+  // ── Game master actions ──────────────────────────────────────────────────
+  // The AI game master acts only through these. Each one checks the story's rules and
+  // throws a GameError (422) with a reason the game master can read and correct.
+
+  gmReleaseClue(sessionId: string, clueId: string): string {
+    const c = this.playing(sessionId);
+    const clue = c.story.clues.find((k) => k.id === clueId);
+    if (!clue) throw new GameError(422, `unknown clue "${clueId}"`);
+    if (c.clues.has(clue.id)) throw new GameError(422, `clue "${clueId}" is already found`);
+    if (clue.gmReleaseFromMin === undefined || clue.audience !== 'all')
+      throw new GameError(422, `clue "${clueId}" can't be released by the game master`);
+    if (c.elapsedMin < clue.gmReleaseFromMin)
+      throw new GameError(422, `clue "${clueId}" can be released from minute ${clue.gmReleaseFromMin}`);
+    const r = clue.unlock;
+    if (r.type === 'after' && !c.clues.has(r.clue))
+      throw new GameError(422, `clue "${clueId}" needs clue "${r.clue}" first`);
+    this.repo.unlock({
+      sessionId,
+      kind: 'clue',
+      itemId: clue.id,
+      source: 'gm',
+      now: this.now(),
+      gameMin: c.elapsedMin,
+    });
+    const title = applySkin(clue.title, c.story.skins[c.session.skin] ?? {});
+    this.notify(sessionId, `🔍 ראיה חדשה: ${title}`);
+    this.tick(sessionId);
+    return `released "${title}"`;
+  }
+
+  gmHint(sessionId: string, clueId: string): string {
+    const c = this.playing(sessionId);
+    const clue = c.story.clues.find((k) => k.id === clueId);
+    if (!clue) throw new GameError(422, `unknown clue "${clueId}"`);
+    if (!clue.hint) throw new GameError(422, `clue "${clueId}" has no hint`);
+    if (!Game.findable(c, clue))
+      throw new GameError(422, `clue "${clueId}" is already found or can't be found yet`);
+    const last = this.lastEventMin(sessionId, 'hint');
+    const cooldown = c.story.gm.hintCooldownMin;
+    if (c.elapsedMin - last < cooldown)
+      throw new GameError(
+        422,
+        `a hint was given at minute ${Math.floor(last)}; wait until minute ${Math.ceil(last + cooldown)}`,
+      );
+    this.repo.event(sessionId, 'hint', { clue: clue.id, by: 'gm', gameMin: c.elapsedMin }, this.now());
+    this.notify(sessionId, `💡 רמז: ${clue.hint}`);
+    return `hinted toward "${applySkin(clue.title, c.story.skins[c.session.skin] ?? {})}"`;
+  }
+
+  gmMission(sessionId: string, guestId: string, missionId: string): string {
+    const c = this.playing(sessionId);
+    const guest = this.repo.guests(sessionId).find((g) => g.id === guestId);
+    if (!guest) throw new GameError(422, `unknown guest "${guestId}"`);
+    const m = c.story.missions.find((x) => x.id === missionId);
+    if (!m) throw new GameError(422, `unknown mission "${missionId}"`);
+    if (m.character !== guest.character_id)
+      throw new GameError(422, `mission "${missionId}" belongs to another character`);
+    if (m.gmFromMin === undefined)
+      throw new GameError(422, `mission "${missionId}" can't be handed out early`);
+    if (c.elapsedMin < m.gmFromMin)
+      throw new GameError(422, `mission "${missionId}" can be handed out from minute ${m.gmFromMin}`);
+    if (Game.missionVisible(c, m))
+      throw new GameError(422, `${guest.name} already has mission "${missionId}"`);
+    this.repo.unlock({
+      sessionId,
+      kind: 'mission',
+      itemId: m.id,
+      source: 'gm',
+      now: this.now(),
+      gameMin: c.elapsedMin,
+      guestId,
+    });
+    this.repo.event(sessionId, 'notify', { text: '🤫 מישהו כאן קיבל משימה סודית.' }, this.now());
+    this.out.notify(sessionId, '🤫 מישהו כאן קיבל משימה סודית.');
+    this.out.changed(sessionId);
+    return `gave ${oneLine(guest.name)} mission "${m.id}"`;
+  }
+
+  /** An in-character text message from an NPC to one guest, written by the game master. */
+  gmMessage(sessionId: string, npcId: string, guestId: string, text: string): string {
+    const { c, npc, guest } = this.gmContact(sessionId, npcId, guestId);
+    const clean = text.trim();
+    if (!clean || clean.length > 280) throw new GameError(422, 'text must be 1-280 characters');
+    const skin = c.story.skins[c.session.skin] ?? {};
+    const story = applySkin(c.story, skin);
+    const verdict = guardText({
+      story,
+      text: clean,
+      // Not the NPC's under-pressure lines: those are earned by asking, never volunteered.
+      allowed: [npc.opening, ...npc.knows, ...npc.dodges]
+        .map((t) => applySkin(t, skin))
+        .concat(story.premise, foundClueText(c, story)),
+      forbidden: lockedClueText(c, story),
+    });
+    if (!verdict.ok) {
+      this.repo.event(
+        sessionId,
+        'guard_block',
+        { source: `gm:${npcId}`, guest: guestId, reasons: verdict.reasons, text: clean },
+        this.now(),
+      );
+      // The reasons stay in the event log: telling the game master which name tripped the
+      // guard would tell it who the culprits are.
+      throw new GameError(
+        422,
+        "message blocked by the spoiler guard. Rephrase without naming or hinting at anyone's guilt and without describing evidence the table hasn't found.",
+      );
+    }
+    this.deliverAsNpc(c, npc, guest, clean);
+    return `${npc.name} texted ${oneLine(guest.name)}`;
+  }
+
+  /**
+   * The game master asks an NPC to call a guest. Until voice (phase 5) is connected, the
+   * call arrives as a missed-call note in the chat (the opening line is already shown there).
+   */
+  gmCall(sessionId: string, npcId: string, guestId: string, reason: string): string {
+    const { c, npc, guest } = this.gmContact(sessionId, npcId, guestId);
+    this.repo.event(
+      sessionId,
+      'call_request',
+      { npc: npcId, guest: guestId, reason: reason.slice(0, 200), gameMin: c.elapsedMin },
+      this.now(),
+    );
+    const skin = c.story.skins[c.session.skin] ?? {};
+    this.deliverAsNpc(
+      c,
+      npc,
+      guest,
+      `📞 שיחה שלא נענתה מ${applySkin(npc.name, skin)}. אפשר לחזור בהודעה כאן.`,
+    );
+    return `${npc.name} called ${oneLine(guest.name)} (delivered as a missed call)`;
+  }
+
+  /** Pull the next beat forward a little, to keep a fast table moving. */
+  gmTriggerBeat(sessionId: string, beatId: string): string {
+    const c = this.playing(sessionId);
+    const next = c.story.beats.find((b) => !c.beats.has(b.id));
+    if (!next || next.id !== beatId)
+      throw new GameError(422, `only the next beat${next ? ` ("${next.id}")` : ''} can be triggered`);
+    if (next.finale) throw new GameError(422, "the finale runs on the clock; it can't be triggered early");
+    const gap = next.atMin - c.elapsedMin;
+    const max = c.story.gm.pullBeatMaxMin;
+    if (gap > max)
+      throw new GameError(422, `beat "${beatId}" is ${Math.ceil(gap)} minutes away; the limit is ${max}`);
+    this.repo.updateSession(sessionId, { skipped_ms: c.session.skipped_ms + Math.max(0, gap) * 60_000 + 1 });
+    this.tick(sessionId);
+    return `triggered "${next.label}" ${Math.max(0, Math.round(gap))} min early`;
+  }
+
+  setGmMode(sessionId: string, mode: 'auto' | 'off'): void {
+    this.mustSession(sessionId);
+    this.repo.updateSession(sessionId, { gm_mode: mode });
+    this.out.changed(sessionId);
+  }
+
+  private gmContact(
+    sessionId: string,
+    npcId: string,
+    guestId: string,
+  ): { c: Ctx; npc: Npc; guest: GuestRow } {
+    const c = this.playing(sessionId);
+    const npc = c.story.npcs.find((n) => n.id === npcId);
+    if (!npc) throw new GameError(422, `unknown character "${npcId}"`);
+    if (!Game.openContacts(c).has(npcId)) throw new GameError(422, `${npc.name} isn't reachable yet`);
+    const guest = this.repo.guests(sessionId).find((g) => g.id === guestId);
+    if (!guest) throw new GameError(422, `unknown guest "${guestId}"`);
+    const last = this.lastEventMin(sessionId, 'gm_contact', (p) => p.guest === guestId);
+    const cooldown = c.story.gm.messageCooldownMin;
+    if (c.elapsedMin - last < cooldown)
+      throw new GameError(
+        422,
+        `${guest.name} was contacted at minute ${Math.floor(last)}; wait until minute ${Math.ceil(last + cooldown)}`,
+      );
+    return { c, npc, guest };
+  }
+
+  private deliverAsNpc(c: Ctx, npc: Npc, guest: GuestRow, text: string): void {
+    const now = this.now();
+    this.repo.addMessage({
+      sessionId: c.session.id,
+      guestId: guest.id,
+      npcId: npc.id,
+      sender: 'npc',
+      text,
+      now,
+    });
+    this.repo.event(c.session.id, 'gm_contact', { npc: npc.id, guest: guest.id, gameMin: c.elapsedMin }, now);
     this.out.changed(c.session.id);
   }
 
@@ -435,4 +660,33 @@ export class Game {
       throw new GameError(409, 'הערב לא פעיל כרגע');
     return c;
   }
+}
+
+/** Everything an NPC may say: its own knowledge boundary and scripted lines. */
+export function npcCorpus(npc: Npc): string[] {
+  return [
+    npc.opening,
+    ...npc.knows,
+    ...npc.dodges,
+    ...npc.underPressure,
+    ...npc.fallback.map((f) => f.reply),
+    npc.fallbackDefault,
+  ];
+}
+
+function foundClueText(c: Ctx, story: Story): string[] {
+  return story.clues.filter((k) => c.clues.has(k.id)).flatMap((k) => [k.title, k.summary, k.body]);
+}
+
+function lockedClueText(c: Ctx, story: Story): string[] {
+  return story.clues.filter((k) => !c.clues.has(k.id)).flatMap((k) => [k.summary, k.body]);
+}
+
+/** Player-typed names: one short plain line (they reach prompts and logs). */
+export function oneLine(name: string): string {
+  return name
+    .replace(/[\p{C}\n\r]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
 }

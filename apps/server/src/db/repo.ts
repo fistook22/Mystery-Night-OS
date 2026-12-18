@@ -17,6 +17,7 @@ export interface SessionRow {
   paused_ms: number;
   skipped_ms: number;
   ended_at: number | null;
+  gm_mode: 'auto' | 'off';
 }
 
 export interface GuestRow {
@@ -29,8 +30,10 @@ export interface GuestRow {
   joined_at: number;
 }
 
+export type UnlockKind = 'clue' | 'beat' | 'mission';
+
 export interface UnlockRow {
-  kind: 'clue' | 'beat';
+  kind: UnlockKind;
   item_id: string;
   guest_id: string;
   source: string;
@@ -81,6 +84,7 @@ export class Repo {
       paused_ms: 0,
       skipped_ms: 0,
       ended_at: null,
+      gm_mode: 'auto',
     };
     this.db
       .prepare(
@@ -170,7 +174,7 @@ export class Repo {
   /** Returns true if newly unlocked. */
   unlock(u: {
     sessionId: string;
-    kind: 'clue' | 'beat';
+    kind: UnlockKind;
     itemId: string;
     source: string;
     now: number;
@@ -225,6 +229,51 @@ export class Repo {
       suspects: string;
     }[];
     return rows.map((r) => ({ guest_id: r.guest_id, suspects: JSON.parse(r.suspects) as string[] }));
+  }
+
+  addUsage(u: {
+    sessionId: string;
+    kind: 'npc' | 'gm';
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    costUsd: number;
+    now: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO ai_usage (session_id, kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        u.sessionId,
+        u.kind,
+        u.model,
+        u.inputTokens,
+        u.outputTokens,
+        u.cacheReadTokens,
+        u.cacheWriteTokens,
+        u.costUsd,
+        u.now,
+      );
+  }
+
+  /** Total AI spend for a session, overall and per kind. */
+  aiCost(sessionId: string): { total: number; npc: number; gm: number; calls: number } {
+    const rows = this.db
+      .prepare(
+        'SELECT kind, SUM(cost_usd) AS cost, COUNT(*) AS n FROM ai_usage WHERE session_id = ? GROUP BY kind',
+      )
+      .all(sessionId) as { kind: 'npc' | 'gm'; cost: number; n: number }[];
+    const out = { total: 0, npc: 0, gm: 0, calls: 0 };
+    for (const r of rows) {
+      out[r.kind] = r.cost;
+      out.total += r.cost;
+      out.calls += r.n;
+    }
+    return out;
   }
 
   event(sessionId: string, type: string, payload: unknown, now: number): void {
